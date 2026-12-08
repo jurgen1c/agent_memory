@@ -49,11 +49,12 @@ user-invocable: false
     expect(content).toContain("references/claims.md");
     expect(content).toContain("references/memory-worthiness.md");
     expect(content).toContain("references/contextual-workflows.md");
-    expect(content).toContain("references/plans.md");
+    expect(content).not.toContain("references/plans.md");
+    expect(content).toContain("use your own task planning");
     expect(content).toContain("references/profiles.md");
     expect(content).toContain("references/delegation.md");
     expect(content).toContain("If context includes matched recipes");
-    expect(content).toContain("plans finish <id>");
+    expect(content).not.toContain("plans finish <id>");
     expect(fs.existsSync(path.join(repoRoot, ".codex/skills/repo-memory/references/claims.md"))).toBe(true);
     expect(fs.existsSync(path.join(repoRoot, ".codex/skills/repo-memory/references/memory-worthiness.md"))).toBe(true);
     expect(fs.existsSync(path.join(repoRoot, ".codex/skills/repo-memory/references/contextual-workflows.md"))).toBe(true);
@@ -70,7 +71,7 @@ user-invocable: false
       "Matched Recipes"
     );
     expect(fs.readFileSync(path.join(repoRoot, ".codex/skills/repo-memory/references/plans.md"), "utf8")).toContain(
-      "plans new --template"
+      "# Plans (Deprecated)"
     );
     expect(fs.readFileSync(path.join(repoRoot, ".codex/skills/repo-memory/references/profiles.md"), "utf8")).toContain(
       "profiles match"
@@ -102,7 +103,8 @@ user-invocable: false
     expect(fs.existsSync(skillPath)).toBe(true);
     expect(fs.readFileSync(skillPath, "utf8")).toContain("agent-memory context --git-diff");
     expect(fs.readFileSync(skillPath, "utf8")).toContain("If context includes matched recipes");
-    expect(fs.readFileSync(skillPath, "utf8")).toContain("plans finish <id>");
+    expect(fs.readFileSync(skillPath, "utf8")).not.toContain("plans finish <id>");
+    expect(fs.readFileSync(skillPath, "utf8")).not.toContain("plans suggest");
     expect(fs.readFileSync(skillPath, "utf8")).not.toContain("references/claims.md");
   });
 

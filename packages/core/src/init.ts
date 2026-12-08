@@ -504,7 +504,7 @@ Memory artifacts:
 - \`graph/\`: relationships between claim IDs, including dependencies, constraints, conflicts, and replacements.
 - \`indexes/\`: watched files, default queries, tags, and claim globs for discoverability.
 - \`recipes/\`: repeatable implementation, debugging, release, or review workflows.
-- \`plans/\`: reusable multi-stage workflow templates; local plan runs stay under \`.agent-memory/plans/\`.
+- \`plans/\`: deprecated multi-stage workflow templates; capture reusable workflows as recipes instead.
 - \`profiles/\`: small profile traits that shape retrieval, output, verification, risk lens, or scope.
 - \`waivers/\`: reviewed exceptions for memory coverage checks.
 
@@ -540,7 +540,7 @@ Choose the narrowest suitable artifact:
 - Claim: one durable fact, rule, constraint, decision, risk, or lifecycle invariant.
 - Recipe: a repeatable agent procedure with repository-specific steps, ordering, safeguards, or verification.
 - Index: discoverability, file ownership, watched paths, routes, jobs, models, or search terms.
-- Local plan run: one-off task execution state; do not commit it.
+- Your own task plan: one-off execution state; do not store it in repository memory.
 - Waiver: a reviewed, time-boxed exception where watched-file coverage intentionally does not require a memory update.
 - No durable memory: formatting-only work, routine refactors, temporary debugging observations, generic best practices, or facts obvious from one local definition.
 
@@ -571,7 +571,6 @@ Update targets:
 - Graphs for changed triggers, handoffs, constraints, replacements, conflicts, or causal links.
 - Indexes for changed route/job/model discoverability, watched files, default queries, or tags.
 - Recipes for new or changed repeatable workflows.
-- Plan templates for reusable multi-stage workflows; finish or prune local plan runs instead of committing them.
 - Profile traits for reusable retrieval/output/verification/risk/scope guidance.
 - Waivers for intentional coverage exceptions with a reason and expiration.
 <!-- agent-memory:end -->`;

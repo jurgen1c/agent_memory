@@ -37,6 +37,8 @@ export interface AgentContext {
   depth: number;
   criticalRules: ContextClaim[];
   matchedClaims: ContextClaim[];
+  /** True when nothing matched the task or files and matchedClaims holds baseline claims instead. */
+  baselineFallback: boolean;
   relatedClaims: ContextRelatedClaim[];
   planStage?: ContextPlanStage;
   relevantFiles: string[];
@@ -161,16 +163,19 @@ export async function buildContext(options: BuildContextOptions): Promise<AgentC
     const explicitProfileTraitIds = Array.from(new Set([...(options.profileTraitIds ?? []), ...(planContext?.stage.profileTraits ?? [])]));
     const limits = BUDGET_LIMITS[budget];
     const recipeLimit = Math.min(opened.contextDefaults.recipe_match_limit, limits.recipes);
-    const initialMatched = rankClaims(opened.database, {
+    const ranked = rankClaims(opened.database, {
       task: options.task,
       changedFiles: uniqueChangedFiles,
       limit: limits.matched,
       allowFallback: Boolean(options.task || uniqueChangedFiles.length > 0)
     });
+    const initialMatched = ranked.claims;
+    // Baseline claims did not match the task, so they must not pull in recipes as if they had.
+    const fallbackIds = new Set(ranked.fallback ? initialMatched.map((claim) => claim.id) : []);
     const recipeMatches = searchRecipeMatches(opened.database, {
       query: options.task,
       changedFiles: uniqueChangedFiles,
-      claimIds: initialMatched.map((claim) => claim.id),
+      claimIds: initialMatched.filter((claim) => !fallbackIds.has(claim.id)).map((claim) => claim.id),
       recipeIds: explicitRecipeIds,
       includeInactive: explicitRecipeIds.length > 0,
       limit: recipeLimit
@@ -185,7 +190,7 @@ export async function buildContext(options: BuildContextOptions): Promise<AgentC
     const matchedRecipes = mergeRecipeMatches(
       opened.database,
       recipeMatches,
-      relatedRecipes(opened.database, matched, uniqueChangedFiles),
+      relatedRecipes(opened.database, matched.filter((claim) => !fallbackIds.has(claim.id)), uniqueChangedFiles),
       recipeLimit,
       opened.contextDefaults.include_recipe_diagnostics
     );
@@ -223,6 +228,7 @@ export async function buildContext(options: BuildContextOptions): Promise<AgentC
       depth,
       criticalRules,
       matchedClaims: matched,
+      baselineFallback: ranked.fallback,
       relatedClaims: related,
       planStage: planContext ? toContextPlanStage(planContext.planId, planContext.stage) : undefined,
       relevantFiles: collectRelevantFiles([...claimsById.values()], matchedRecipes, uniqueChangedFiles),
@@ -296,7 +302,10 @@ async function openConfiguredDatabase(cwd?: string): Promise<OpenDatabase> {
   };
 }
 
-function rankClaims(database: SqliteDatabase, options: { task?: string; changedFiles: string[]; limit: number; allowFallback?: boolean }): ContextClaim[] {
+function rankClaims(
+  database: SqliteDatabase,
+  options: { task?: string; changedFiles: string[]; limit: number; allowFallback?: boolean }
+): { claims: ContextClaim[]; fallback: boolean } {
   const scores = new Map<string, number>();
 
   if (options.task?.trim()) {
@@ -311,7 +320,9 @@ function rankClaims(database: SqliteDatabase, options: { task?: string; changedF
     }
   }
 
-  if (scores.size === 0 && options.allowFallback !== false) {
+  const fallback = scores.size === 0 && options.allowFallback !== false;
+
+  if (fallback) {
     for (const row of database.all<{ id: string }>(
       `SELECT id FROM claims WHERE status IN (${ACTIVE_STATUSES.map(() => "?").join(",")}) ORDER BY severity = 'critical' DESC, id LIMIT ?`,
       [...ACTIVE_STATUSES, options.limit]
@@ -320,11 +331,13 @@ function rankClaims(database: SqliteDatabase, options: { task?: string; changedF
     }
   }
 
-  return Array.from(scores.entries())
+  const claims = Array.from(scores.entries())
     .sort((left, right) => right[1] - left[1] || left[0].localeCompare(right[0]))
     .slice(0, options.limit)
     .map(([id]) => hydrateClaim(database, id))
     .filter((claim): claim is ContextClaim => claim !== null);
+
+  return { claims, fallback: fallback && claims.length > 0 };
 }
 
 function searchClaims(database: SqliteDatabase, task: string, limit: number): Array<{ id: string; score: number }> {

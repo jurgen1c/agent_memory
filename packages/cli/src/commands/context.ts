@@ -254,6 +254,10 @@ function renderContext(context: AgentContext): string {
 
   lines.push("", "## Matched Claims");
 
+  if (context.baselineFallback) {
+    lines.push("", "No claims matched this task or these files. Showing baseline claims, most severe first; they may not apply.");
+  }
+
   if (context.matchedClaims.length === 0) {
     lines.push("", "No matching claims found.");
   } else {

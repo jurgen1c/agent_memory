@@ -64,6 +64,23 @@ describe("context command", () => {
     expect(fileOnly.stdout).not.toContain("No recipe matched this task.");
   });
 
+  test("labels baseline fallback claims and does not match recipes through them", async () => {
+    const cwd = await compiledMockApp();
+    const result = await dispatch(["context", "--task", "zzqx unrelated topic", "--format-version", "1"], { cwd });
+    const json = JSON.parse((await dispatch(["context", "--task", "zzqx unrelated topic", "--format-version", "1", "--json"], { cwd })).stdout);
+
+    expect(result.exitCode).toBe(0);
+    expect(result.stdout).toContain("No claims matched this task or these files. Showing baseline claims");
+    expect(result.stdout).toContain("No recipe matched this task.");
+    expect(json.baselineFallback).toBe(true);
+    expect(json.matchedClaims.length).toBeGreaterThan(0);
+    expect(json.matchedRecipes).toEqual([]);
+
+    const matched = JSON.parse((await dispatch(["context", "--task", "student oauth", "--format-version", "1", "--json"], { cwd })).stdout);
+    expect(matched.baselineFallback).toBe(false);
+    expect(matched.matchedRecipes.map((recipe: { id: string }) => recipe.id)).toContain("recipe.auth.modify_student_oauth");
+  });
+
   test("lists each related claim once when several matched claims reach it", async () => {
     const cwd = copyFixture(mockApp);
     const claimsDir = path.join(cwd, "docs/agent-memory/claims");

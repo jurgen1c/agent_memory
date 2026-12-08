@@ -17,6 +17,10 @@ import { parseYaml } from "./yaml";
 import { openSqliteDatabase, type SqliteDatabase } from "./sqlite";
 import { toFtsPrefixQuery } from "./fts_query";
 
+/** Plans are deprecated in favour of recipes and agents' own task planning. */
+export const PLANS_DEPRECATION_NOTICE =
+  "Deprecated: plan templates and plan runs will be removed in the next minor release. Capture reusable workflows as recipes (agent-memory new recipe) and use your own task planning for one-off work.";
+
 export interface PlanTemplateStageDetail {
   id: string;
   title: string;

@@ -247,13 +247,10 @@ agent-memory context --changed-files src/auth.js
 agent-memory context --git-diff
 ```
 
-When a repository has workflow memory, `context` can also include matched recipes, plan-stage context, and task-specific profile traits:
+When a repository has workflow memory, `context` can also include matched recipes and task-specific profile traits:
 
 ```bash
 agent-memory recipes search "student oauth"
-agent-memory plans suggest --task "change student oauth provider"
-agent-memory plans new --template plan_template.auth.oauth_change --task "change student oauth provider"
-agent-memory context --plan plan_run.20260702.oauth_change.1234abcd --stage inspect
 agent-memory profiles match --task "review auth changes" --changed-files src/auth.js
 ```
 
@@ -293,7 +290,7 @@ Use `agent-memory help <command>` for full usage and examples.
 | `show` | Show one claim and optionally graph-related claims. |
 | `system` | Summarize claims, recipes, watched files, and graph activity for one system. |
 | `recipes` | List, search, and show reusable workflow recipes. |
-| `plans` | Search plan templates and manage generated local plan runs. |
+| `plans` | Deprecated. Search plan templates and manage generated local plan runs. |
 | `profiles` | List, inspect, and match task-specific profile traits. |
 | `context` | Build task-ready context from a task, changed files, or git diff. |
 | `coverage` | Check whether changed watched files have related memory updates or waivers. |
@@ -358,9 +355,6 @@ agent-memory show auth.student_oauth.uid_is_tenant_scoped --include-related
 agent-memory system auth --json
 agent-memory recipes search "student oauth"
 agent-memory context --recipe recipe.auth.modify_student_oauth
-agent-memory plans suggest --task "change student oauth provider"
-agent-memory plans next plan_run.20260702.oauth_change.1234abcd
-agent-memory plans finish plan_run.20260702.oauth_change.1234abcd --confirm-unresolved
 agent-memory profiles match --task "review auth changes" --profile review
 agent-memory context --task "review auth changes" --profile review
 agent-memory ui --port 0
@@ -390,7 +384,9 @@ agent-memory context --recipe recipe.auth.modify_student_oauth
 
 `context --task` automatically includes matching recipes when they are relevant. Recipe `required_claims` are pulled into context so the agent does not need a second lookup for the constraints that make the recipe safe to follow.
 
-### Plans
+### Plans (Deprecated)
+
+Plans are deprecated and will be removed in the next minor release. Neither consuming repository used them, and plan runs duplicate the task planning coding agents already do. Capture reusable workflows as recipes with ordered steps, and keep one-off execution state in the agent's own plan. Every `plans` command and `context --plan` prints a deprecation notice on stderr; JSON output on stdout is unchanged. Existing templates and runs keep working until removal.
 
 Plan templates are reusable staged workflows stored under `docs/agent-memory/plans/**/*.yaml`. Plan runs are local generated state stored under `.agent-memory/plans/`.
 

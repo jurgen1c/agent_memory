@@ -64,7 +64,8 @@ describe("init command", () => {
     expect(agents).toContain("Update memory in the same change when durable repository knowledge changed.");
     expect(agents).toContain("agent-memory audit --git-diff");
     expect(agents).toContain("Recipes for new or changed repeatable workflows.");
-    expect(agents).toContain("Plan templates for reusable multi-stage workflows");
+    expect(agents).not.toContain("Plan templates for reusable multi-stage workflows");
+    expect(agents).toContain("Your own task plan: one-off execution state");
     expect(agents).toContain("Profile traits for reusable retrieval/output/verification/risk/scope guidance.");
     expect(agents).toContain("Waivers for intentional coverage exceptions with a reason and expiration.");
     expect(agents).toContain("### Memory-Worthiness Gate");

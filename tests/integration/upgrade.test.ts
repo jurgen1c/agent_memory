@@ -81,7 +81,8 @@ describe("upgrade command", () => {
     expect(memoryWorthinessReference).toContain("Coverage Is Not Evidence of Worth");
     expect(contextualReference).toContain("<!-- agent-memory:generated-reference repo-memory/contextual-workflows.md -->");
     expect(contextualReference).toContain("Selected Profile Traits");
-    expect(plansReference).toContain("plans finish");
+    expect(plansReference).toContain("# Plans (Deprecated)");
+    expect(plansReference).toContain("create a recipe with ordered steps");
     expect(profilesReference).toContain("profiles match");
     expect(coverageReference).toContain("## Stale Review");
     expect(coverageReference).toContain("All Git subprocesses are bounded");

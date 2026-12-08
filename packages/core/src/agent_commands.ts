@@ -73,16 +73,6 @@ export function buildAgentCommands(commandPrefix: string): AgentCommandDescripti
       examples: [`${commandPrefix} recipes search "student oauth"`, `${commandPrefix} recipes show recipe.auth.modify_student_oauth`]
     },
     {
-      name: "plans",
-      purpose: "Search plan templates and manage local generated plan runs.",
-      whenToUse: "Use for multi-stage work where an agent should follow explicit stages, gather stage context, and close out local state.",
-      examples: [
-        `${commandPrefix} plans suggest --task "change student oauth provider"`,
-        `${commandPrefix} plans new --template plan_template.auth.oauth_change --task "change student oauth provider"`,
-        `${commandPrefix} context --plan plan_run.20260702.oauth_change.1234abcd --stage inspect`
-      ]
-    },
-    {
       name: "profiles",
       purpose: "List, show, and match profile traits for task-specific context guidance.",
       whenToUse: "Use when you need explainable guidance for reviews, architecture work, implementation scope, releases, or migrations.",

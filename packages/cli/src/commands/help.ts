@@ -134,7 +134,7 @@ const TOPICS: HelpTopic[] = [
   },
   {
     name: "plans",
-    purpose: "Search plan templates and manage local generated plan runs.",
+    purpose: "Deprecated. Search plan templates and manage local generated plan runs; removal is planned for the next minor release.",
     usage: [
       "agent-memory plans templates list",
       "agent-memory plans templates show plan_template.auth.oauth_change",
@@ -154,7 +154,10 @@ const TOPICS: HelpTopic[] = [
       'agent-memory plans new --template plan_template.auth.oauth_change --task "change student oauth provider"',
       "agent-memory context --plan plan_run.20260702.oauth_change.1234abcd --stage inspect"
     ],
-    agentNotes: ["Plan runs are generated local state under .agent-memory/plans. Finish or prune them instead of treating completed runs as durable memory."],
+    agentNotes: [
+      "Deprecated: capture reusable workflows as recipes (agent-memory new recipe) and use your own task planning for one-off work. Every plans command prints a deprecation notice on stderr.",
+      "Plan runs are generated local state under .agent-memory/plans. Finish or prune them instead of treating completed runs as durable memory."
+    ],
     phase: "Contextual Workflows Phase 4"
   },
   {
@@ -452,7 +455,7 @@ export function renderHelp(topicName?: string): string {
     "  show                 Show one compiled claim.",
     "  system               Summarize compiled memory for one system.",
     "  recipes              List, search, and show reusable workflow recipes.",
-    "  plans                Search workflow templates and manage generated plan runs.",
+    "  plans                Deprecated: search workflow templates and manage plan runs.",
     "  profiles             Match task-specific profile traits for context guidance.",
     "  registry             Inspect and maintain global registry state.",
     "  context              Build agent-ready task or file context.",
