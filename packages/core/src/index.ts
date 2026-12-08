@@ -9,6 +9,7 @@ export * from "./database";
 export * from "./doctor";
 export * from "./errors";
 export * from "./files";
+export * from "./fts_query";
 export * from "./git";
 export * from "./global_migration";
 export * from "./hooks";

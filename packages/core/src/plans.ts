@@ -15,6 +15,7 @@ import { runGit } from "./git";
 import { commandPrefixForRepo } from "./skills";
 import { parseYaml } from "./yaml";
 import { openSqliteDatabase, type SqliteDatabase } from "./sqlite";
+import { toFtsPrefixQuery } from "./fts_query";
 
 export interface PlanTemplateStageDetail {
   id: string;
@@ -428,7 +429,7 @@ export async function resolvePlanStageContext(options: { cwd?: string; planId: s
 }
 
 function searchPlanTemplates(database: SqliteDatabase, task: string, limit: number): PlanTemplateMatch[] {
-  const query = toFtsQuery(task);
+  const query = toFtsPrefixQuery(task, "OR");
   if (query === '""') {
     return [];
   }
@@ -862,13 +863,6 @@ function planRunFileStem(filePath: string): string {
   return path.basename(filePath).replace(/\.(yaml|yml)$/, "");
 }
 
-function toFtsQuery(query: string): string {
-  const terms = query
-    .toLowerCase()
-    .match(/[a-z0-9_]+/g)
-    ?.map((term) => `${term.replace(/"/g, "")}*`);
-  return terms?.length ? terms.join(" OR ") : '""';
-}
 
 function parseJson(value: string): Record<string, unknown> {
   try {

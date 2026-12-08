@@ -194,7 +194,8 @@ ${options.commandPrefix} context --git-diff
 
 Use the returned contextual workflows:
 
-- If context includes matched recipes, follow their required claims, verification, and memory-update prompts.
+- If context includes matched recipes, follow them: they are the repository's procedure for this kind of task. Read their required claims and run their verification.
+- If context reports that no recipe matched, remember it: if the work turns out to be a repeatable procedure, add a recipe before finishing.
 - If context includes a plan stage, work that stage unless the user broadens scope.
 - If context includes profile traits, treat them as repository guidance below system, developer, user, and repository instruction-file guidance.
 - For multi-stage work, use \`${options.commandPrefix} plans suggest --task "<task>"\` and create a local run only when it adds value.
@@ -253,7 +254,16 @@ Do not duplicate relationship metadata in every claim file.
 
 ## After Work
 
-If behavior changed, update or add atomic claims. Before finishing:
+Before finishing, review the session for knowledge a future agent would otherwise get wrong. Check these in order:
+
+1. **Decisions.** Did the user choose between options, set a product or business rule, or explain why something must work a certain way? Record a \`decision\` claim (\`${options.commandPrefix} new claim --type decision --system <system> --title "<title>"\`) with the rationale, the alternatives rejected, and who decided and when. This knowledge exists only in the conversation and cannot be recovered from code later.
+2. **Procedures.** Did you follow a repeatable multi-step procedure with repository-specific ordering, safeguards, or verification? Create or update a recipe (\`${options.commandPrefix} new recipe --system <system> --title "<title>"\`). Do not record procedures as claims.
+3. **Traps.** Did you discover a non-obvious constraint, risk, or invariant that an agent reading the code would likely miss? Record or update a claim.
+4. **Stale memory.** Did a claim or recipe you relied on turn out to be wrong or outdated? Update or deprecate it.
+
+A code change by itself is not a reason to write memory. Do not write claims that restate what a file does: an agent can read the file. If none of the four checks applies, write nothing.
+
+Then run:
 
 \`\`\`bash
 ${options.commandPrefix} validate
@@ -272,14 +282,12 @@ ${options.commandPrefix} audit --git-diff
 
 Update memory when:
 
-- behavior changed
-- architecture changed
-- a workflow changed
-- a critical constraint was discovered
-- a previous claim became stale
-- a reusable recipe was discovered
+- the user made or explained a product, business, or architecture decision
+- you performed or discovered a reusable repository-specific procedure
+- you discovered a non-obvious constraint, risk, or invariant
+- a change made an existing claim or recipe stale or wrong
 
-Do not update durable memory for formatting-only changes, speculative assumptions, or temporary debugging notes.
+Do not update durable memory for formatting-only changes, speculative assumptions, temporary debugging notes, or descriptions of what code does that a reader can see in one file.
 
 When a one-off plan run is complete, run \`${options.commandPrefix} plans finish <id>\` or prune old local runs with \`${options.commandPrefix} plans prune\`. Promote a completed run only when it describes a reusable workflow.
 
@@ -501,7 +509,7 @@ function renderCodexSkillFrontmatter(agent: AgentTarget, kind: AgentSkillKind): 
       : {
           name: "repo-memory",
           description:
-            "Use this skill whenever working in this repository to sync and retrieve agent-memory context before code changes and update durable claims when behavior or critical repository knowledge changes."
+            "Use this skill whenever working in this repository to sync and retrieve agent-memory context before code changes, follow matched recipes, and before finishing record decisions, reusable procedures, and non-obvious constraints that future agents would otherwise get wrong."
         };
 
   return `---
@@ -537,8 +545,23 @@ Good claims:
 - include concrete verification steps
 - use low confidence until checked against code
 - record knowledge that is costly, risky, or time-consuming to rediscover
+- explain why, not only what: a claim whose rationale is generic boilerplate is noise
 
 Avoid broad summaries, temporary implementation notes, and claims that merely restate one obvious local definition. Split a document that describes several behaviors into several claims.
+
+## Decision Claims
+
+Decisions are the memory most often lost, because their rationale lives in conversations, tickets, and reviews rather than in code. Record a \`decision\` claim when the user or team chooses between options, sets a product or business rule, or explains why a layer or system must behave a certain way.
+
+A useful decision claim states:
+
+- the decision, in one sentence, as the claim
+- the rationale: the business, product, or technical reason
+- the alternatives considered and why they were rejected
+- who decided and when, with a ticket, PR, or conversation reference when one exists
+- the files or system the decision governs, as \`source_files\`
+
+Search for an existing decision for the same system first. When a decision is reversed, deprecate the old claim and link the new one with a \`replaces\` relationship.
 
 A workflow claim describes a durable lifecycle or invariant, such as required state transitions. It does not replace a YAML recipe. The legacy \`claim:recipe\` template remains available for compatibility, but use first-class recipes for procedures agents should execute.
 

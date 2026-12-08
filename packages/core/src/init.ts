@@ -560,14 +560,14 @@ Do not attach claims to denied paths indirectly through \`related_files\`. If a 
 
 After non-trivial work:
 
-1. Update memory in the same change when durable repository knowledge changed.
+1. Update memory in the same change when durable repository knowledge changed. Check in order: decisions the user made or explained (record a \`decision\` claim with rationale and alternatives), repeatable procedures you followed (create or update a recipe), non-obvious constraints or risks you discovered (record a claim), and memory that turned out stale (update or deprecate it). A code change by itself is not a reason to write memory.
 2. Use \`${commandPrefix} templates list\`, \`${commandPrefix} new claim\`, or \`${commandPrefix} new recipe\` instead of inventing artifact formats.
 3. Run \`${commandPrefix} validate\` and \`${commandPrefix} sync\` before finishing changes that touch memory.
 4. Run \`${commandPrefix} audit --git-diff\` before finishing when canonical memory files changed.
 
 Update targets:
 
-- Claims for changed behavior, interfaces, system boundaries, auth rules, dependencies, risks, or decisions.
+- Claims for decisions and their rationale, non-obvious constraints, risks, invariants, system boundaries, and auth rules; update existing claims the change made stale. Do not add claims that restate what one file does.
 - Graphs for changed triggers, handoffs, constraints, replacements, conflicts, or causal links.
 - Indexes for changed route/job/model discoverability, watched files, default queries, or tags.
 - Recipes for new or changed repeatable workflows.

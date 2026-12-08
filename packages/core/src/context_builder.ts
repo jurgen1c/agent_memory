@@ -9,6 +9,7 @@ import { selectProfileTraits, type DroppedProfileTrait, type ProfileMatchDiagnos
 import { getRecipe, searchRecipeMatches, type Recipe, type RecipeMatch, type RecipeMatchReason } from "./recipes";
 import { openSqliteDatabase, type SqliteDatabase } from "./sqlite";
 import type { AgentMemoryConfig } from "./types";
+import { toFtsPrefixQuery } from "./fts_query";
 
 export type ContextBudget = "small" | "medium" | "full";
 
@@ -324,7 +325,7 @@ function rankClaims(database: SqliteDatabase, options: { task?: string; changedF
 }
 
 function searchClaims(database: SqliteDatabase, task: string, limit: number): Array<{ id: string; score: number }> {
-  const query = toFtsQuery(task);
+  const query = toFtsPrefixQuery(task, "OR");
 
   if (query === '""') {
     return [];
@@ -400,6 +401,7 @@ function relatedClaims(database: SqliteDatabase, seeds: ContextClaim[], depth: n
   const maxDepth = Math.max(0, depth);
   const seen = new Set(seeds.map((claim) => claim.id));
   const seenRelations = new Set<string>();
+  const emitted = new Set<string>();
   const queue = seeds.map((claim) => ({ id: claim.id, depth: 0 }));
   const related: ContextRelatedClaim[] = [];
 
@@ -425,7 +427,9 @@ function relatedClaims(database: SqliteDatabase, seeds: ContextClaim[], depth: n
       const relatedId = relation.source_claim_id === current.id ? relation.target_claim_id : relation.source_claim_id;
       const relationKey = `${relation.source_claim_id}\0${relation.target_claim_id}\0${relation.relation}\0${relation.origin}`;
 
-      if (seenRelations.has(relationKey)) {
+      // Each claim is listed at most once. Rows are ordered so the first relation that
+      // reaches a claim is its strongest; an edge between two seeds is kept once.
+      if (seenRelations.has(relationKey) || emitted.has(relatedId)) {
         continue;
       }
 
@@ -436,6 +440,13 @@ function relatedClaims(database: SqliteDatabase, seeds: ContextClaim[], depth: n
       }
 
       seenRelations.add(relationKey);
+      emitted.add(relatedId);
+
+      if (!seen.has(relatedId)) {
+        seen.add(relatedId);
+        queue.push({ id: relatedId, depth: current.depth + 1 });
+      }
+
       related.push({
         relation: {
           sourceClaimId: relation.source_claim_id,
@@ -447,11 +458,6 @@ function relatedClaims(database: SqliteDatabase, seeds: ContextClaim[], depth: n
         },
         claim
       });
-
-      if (!seen.has(relatedId)) {
-        seen.add(relatedId);
-        queue.push({ id: relatedId, depth: current.depth + 1 });
-      }
     }
   }
 
@@ -630,28 +636,30 @@ function collectRelevantFiles(claims: ContextClaim[], recipes: ContextRecipe[], 
   return Array.from(files).sort();
 }
 
+/**
+ * Plan stage and recipe verification come first because they describe the task's
+ * procedure; claim verification follows. Steps that differ only by a leading
+ * "Run " or whitespace are the same command and are listed once.
+ */
 function collectVerificationSteps(claims: ContextClaim[], recipes: ContextRecipe[], planStage?: PlanRunStageDetail): string[] {
-  const steps = new Set<string>();
+  const steps = new Map<string, string>();
+  const add = (step: string) => {
+    const key = normalizeVerificationStep(step);
 
-  for (const claim of claims) {
-    for (const step of claim.verification) {
-      steps.add(step);
+    if (key && !steps.has(key)) {
+      steps.set(key, step);
     }
-  }
+  };
 
-  for (const recipe of recipes) {
-    for (const step of recipe.verification) {
-      steps.add(step);
-    }
-  }
+  planStage?.verification.forEach(add);
+  recipes.forEach((recipe) => recipe.verification.forEach(add));
+  claims.forEach((claim) => claim.verification.forEach(add));
 
-  if (planStage) {
-    for (const step of planStage.verification) {
-      steps.add(step);
-    }
-  }
+  return Array.from(steps.values());
+}
 
-  return Array.from(steps);
+function normalizeVerificationStep(step: string): string {
+  return step.trim().replace(/^run\s+/i, "").replace(/\s+/g, " ").replace(/\.$/, "");
 }
 
 function toContextPlanStage(planId: string, stage: PlanRunStageDetail): ContextPlanStage {
@@ -732,18 +740,6 @@ function planStageWarningLines(database: SqliteDatabase, stage?: PlanRunStageDet
   return warnings;
 }
 
-function toFtsQuery(query: string): string {
-  const terms = query
-    .toLowerCase()
-    .match(/[a-z0-9_]+/g)
-    ?.map((term) => `${term.replace(/"/g, "")}*`);
-
-  if (!terms || terms.length === 0) {
-    return '""';
-  }
-
-  return terms.join(" OR ");
-}
 
 function scoreFromRank(rank: number): number {
   if (rank < 0) {

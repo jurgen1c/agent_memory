@@ -27,6 +27,99 @@ describe("context command", () => {
     expect(result.stdout).toContain("bun test");
   });
 
+  test("renders recipes before claims and relevant files last", async () => {
+    const cwd = await compiledMockApp();
+    const result = await dispatch(["context", "--task", "fix student oauth in ios webview"], { cwd });
+    const position = (heading: string) => result.stdout.indexOf(heading);
+
+    expect(result.exitCode).toBe(0);
+    expect(position("## Matched Recipes")).toBeGreaterThan(-1);
+    expect(position("## Matched Recipes")).toBeLessThan(position("## Critical Rules and Constraints"));
+    expect(position("## Critical Rules and Constraints")).toBeLessThan(position("## Matched Claims"));
+    expect(position("## Verification")).toBeLessThan(position("## Relevant Files"));
+    expect(result.stdout.trimEnd().split("\n## ").at(-1)?.startsWith("Relevant Files")).toBe(true);
+  });
+
+  test("prints each claim body once when a critical claim also matches", async () => {
+    const cwd = await compiledMockApp();
+    const result = await dispatch(["context", "--task", "fix student oauth in ios webview"], { cwd });
+    const body = "Student auth requests must resolve a tenant before constructing an OAuth identity.";
+
+    expect(result.exitCode).toBe(0);
+    expect(result.stdout.split(body).length - 1).toBe(1);
+    expect(result.stdout).toContain("Shown under Critical Rules and Constraints.");
+  });
+
+  test("tells the agent when no recipe matched a task", async () => {
+    const cwd = copyFixture(mockApp);
+    fs.rmSync(path.join(cwd, "docs/agent-memory/recipes"), { recursive: true });
+    expect((await dispatch(["compile"], { cwd })).exitCode).toBe(0);
+    const result = await dispatch(["context", "--task", "fix student oauth"], { cwd });
+
+    expect(result.exitCode).toBe(0);
+    expect(result.stdout).toContain("No recipe matched this task.");
+    expect(result.stdout).toContain("record it as a recipe before finishing");
+
+    const fileOnly = await dispatch(["context", "--changed-files", "README.md"], { cwd });
+    expect(fileOnly.stdout).not.toContain("No recipe matched this task.");
+  });
+
+  test("lists each related claim once when several matched claims reach it", async () => {
+    const cwd = copyFixture(mockApp);
+    const claimsDir = path.join(cwd, "docs/agent-memory/claims");
+    writeFactClaim(path.join(claimsDir, "auth/session_cookie_is_tenant_scoped.md"), {
+      id: "auth.session.cookie_is_tenant_scoped",
+      title: "Session cookie is tenant scoped",
+      claim: "Student session cookies carry the tenant so oauth refresh stays inside one tenant."
+    });
+    writeFactClaim(path.join(claimsDir, "ops/audit_log_records_tenant.md"), {
+      id: "ops.audit_log.records_tenant",
+      title: "Audit log records tenant",
+      claim: "Every audit log entry records the tenant that performed the action."
+    });
+    fs.writeFileSync(
+      path.join(cwd, "docs/agent-memory/graph/audit.yaml"),
+      `id: graph.audit
+name: Audit relationships
+
+edges:
+  - source: auth.student_oauth.uid_is_tenant_scoped
+    target: ops.audit_log.records_tenant
+    relation: same_area
+    strength: 60
+  - source: auth.session.cookie_is_tenant_scoped
+    target: ops.audit_log.records_tenant
+    relation: same_area
+    strength: 50
+`
+    );
+    expect((await dispatch(["compile"], { cwd })).exitCode).toBe(0);
+
+    const result = await dispatch(["context", "--task", "student oauth session cookie", "--budget", "full", "--json"], { cwd });
+    const parsed = JSON.parse(result.stdout);
+    const relatedIds: string[] = parsed.relatedClaims.map((related: { claim: { id: string } }) => related.claim.id);
+
+    expect(result.exitCode).toBe(0);
+    expect(parsed.matchedClaims.map((claim: { id: string }) => claim.id)).toEqual(
+      expect.arrayContaining(["auth.student_oauth.uid_is_tenant_scoped", "auth.session.cookie_is_tenant_scoped"])
+    );
+    expect(relatedIds.filter((id) => id === "ops.audit_log.records_tenant")).toHaveLength(1);
+    expect(new Set(relatedIds).size).toBe(relatedIds.length);
+  });
+
+  test("lists verification steps that differ only by a Run prefix once, recipes first", async () => {
+    const cwd = copyFixture(mockApp);
+    const claimPath = path.join(cwd, "docs/agent-memory/claims/tenancy/current_tenant_required_for_student_auth.md");
+    fs.writeFileSync(claimPath, fs.readFileSync(claimPath, "utf8").replace("verification:\n  - bun test", "verification:\n  - Run bun test."));
+    expect((await dispatch(["compile"], { cwd })).exitCode).toBe(0);
+
+    const result = await dispatch(["context", "--task", "fix student oauth in ios webview", "--json"], { cwd });
+    const parsed = JSON.parse(result.stdout);
+
+    expect(result.exitCode).toBe(0);
+    expect(parsed.verificationSteps).toEqual(["bun test"]);
+  });
+
   test("handles punctuation in task text without FTS syntax errors", async () => {
     const cwd = await compiledMockApp();
     const result = await dispatch(["context", "--task", "fix ios-webview oauth", "--json"], { cwd });
@@ -311,6 +404,43 @@ async function compiledMockAppWithConfig(updateConfig: (config: string) => strin
   const compile = await dispatch(["compile"], { cwd });
   expect(compile.exitCode).toBe(0);
   return cwd;
+}
+
+function writeFactClaim(filePath: string, claim: { id: string; title: string; claim: string }): void {
+  fs.mkdirSync(path.dirname(filePath), { recursive: true });
+  fs.writeFileSync(
+    filePath,
+    `---
+id: ${claim.id}
+type: fact
+system: ${claim.id.split(".")[0]}
+status: current
+confidence: high
+severity: normal
+
+title: ${claim.title}
+
+claim: ${claim.claim}
+
+source_files:
+  - src/tenant.js
+
+tags:
+  - tenancy
+
+verification:
+  - bun test
+
+last_verified_commit: null
+---
+
+# ${claim.title}
+
+## Claim
+
+${claim.claim}
+`
+  );
 }
 
 function copyFixture(source: string): string {

@@ -21,7 +21,7 @@ describe("install-skill command", () => {
     expect(result.stdout).toContain("created");
     expect(content.startsWith(`---
 name: repo-memory
-description: Use this skill whenever working in this repository to sync and retrieve agent-memory context before code changes and update durable claims when behavior or critical repository knowledge changes.
+description: Use this skill whenever working in this repository to sync and retrieve agent-memory context before code changes, follow matched recipes, and before finishing record decisions, reusable procedures, and non-obvious constraints that future agents would otherwise get wrong.
 version: ${PACKAGE_VERSION}
 user-invocable: false
 ---
@@ -31,6 +31,10 @@ user-invocable: false
 `)).toBe(true);
     expect(content).toContain("agent-memory sync");
     expect(content).toContain("agent-memory audit --git-diff");
+    expect(content).toContain("1. **Decisions.**");
+    expect(content).toContain("2. **Procedures.**");
+    expect(content).toContain("A code change by itself is not a reason to write memory.");
+    expect(content).not.toContain("If behavior changed, update or add atomic claims.");
     expect(content).toContain("User-local global SQLite cache resolved at runtime");
     expect(content).not.toContain("`.agent-memory/memory.sqlite`");
     expect(content).toContain("templates show claim:fact");
