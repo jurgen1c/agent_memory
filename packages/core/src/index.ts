@@ -1,5 +1,6 @@
 export * from "./agent_commands";
 export * from "./audit";
+export * from "./claim_provenance";
 export * from "./claim_sources";
 export * from "./config";
 export * from "./compiler";

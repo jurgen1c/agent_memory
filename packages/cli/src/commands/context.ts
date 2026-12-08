@@ -1,5 +1,6 @@
 import { AgentMemoryError } from "../../../core/src/errors";
-import { buildContext, type AgentContext, type ContextBudget } from "../../../core/src/context_builder";
+import { formatClaimProvenance } from "../../../core/src/claim_provenance";
+import { buildContext, type AgentContext, type ContextBudget, type ContextClaim } from "../../../core/src/context_builder";
 import type { ExitCode } from "../../../core/src/types";
 
 export interface ContextCommandContext {
@@ -247,7 +248,7 @@ function renderContext(context: AgentContext): string {
     lines.push("", "## Critical Rules and Constraints");
 
     for (const claim of context.criticalRules) {
-      lines.push("", `### ${claim.id}`, "", `Severity: ${claim.severity}`, `Status: ${claim.status}`, "", claim.claim);
+      lines.push("", `### ${claim.id}`, "", `Severity: ${claim.severity}`, `Status: ${claim.status}`, ...provenanceLines(claim), "", claim.claim);
     }
   }
 
@@ -262,7 +263,7 @@ function renderContext(context: AgentContext): string {
         continue;
       }
 
-      lines.push("", `### ${claim.id}`, "", `Type: ${claim.type}`, `System: ${claim.system}`, `Status: ${claim.status}`, `Severity: ${claim.severity}`, "", claim.claim);
+      lines.push("", `### ${claim.id}`, "", `Type: ${claim.type}`, `System: ${claim.system}`, `Status: ${claim.status}`, `Severity: ${claim.severity}`, ...provenanceLines(claim), "", claim.claim);
     }
   }
 
@@ -355,6 +356,10 @@ function renderRecipes(lines: string[], context: AgentContext): void {
       lines.push("", "Verification:", ...recipe.verification.map((step) => `- ${step}`));
     }
   }
+}
+
+function provenanceLines(claim: ContextClaim): string[] {
+  return claim.provenance ? formatClaimProvenance(claim.provenance) : [];
 }
 
 function parseBudget(value: string): ContextBudget {

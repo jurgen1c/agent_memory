@@ -12,6 +12,7 @@ import { parseMarkdownFile, extractMarkdownSection } from "./markdown";
 import type { AgentMemoryConfig } from "./types";
 import { parseYaml } from "./yaml";
 import { CLAIM_TYPES } from "./templates";
+import { claimProvenanceIssues, hasClaimEvidence } from "./claim_provenance";
 
 type ValidationSeverity = "error" | "warning";
 
@@ -377,15 +378,29 @@ function validateClaimFields(
     addError(issues, "claim.severity", `Invalid severity value: ${claim.severity}`, claim.relativePath, claim.id);
   }
 
-  if (validationConfig.require_source_files && claim.sourceFiles.length === 0) {
-    addError(issues, "claim.source_files.required", "Claim must include at least one source file.", claim.relativePath, claim.id);
+  // Knowledge recorded outside code, such as a business decision, is backed by
+  // evidence references instead of source files and has no code to verify against.
+  const evidenceOnly = claim.sourceFiles.length === 0 && hasClaimEvidence(claim.raw);
+
+  for (const issue of claimProvenanceIssues(claim.raw)) {
+    addError(issues, `claim.${issue.field.replace(/\[\d+\]$/, "")}.invalid`, issue.message, claim.relativePath, claim.id);
+  }
+
+  if (validationConfig.require_source_files && claim.sourceFiles.length === 0 && !evidenceOnly) {
+    addError(
+      issues,
+      "claim.source_files.required",
+      "Claim must include at least one source file, or evidence entries when it records knowledge that is not in code.",
+      claim.relativePath,
+      claim.id
+    );
   }
 
   if (claim.tags.length === 0) {
     addError(issues, "claim.tags.required", "Claim must include at least one tag.", claim.relativePath, claim.id);
   }
 
-  if (validationConfig.require_verification) {
+  if (validationConfig.require_verification && !evidenceOnly) {
     const verification = claim.raw.verification;
 
     if (!Array.isArray(verification) || !verification.every((item) => typeof item === "string") || verification.length === 0) {

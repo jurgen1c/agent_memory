@@ -7,7 +7,7 @@ import { AgentMemoryError } from "./errors";
 import { discoverCanonicalMemoryFiles, discoverFiles, pathMatchesPattern, toPosix } from "./files";
 import { deriveRepositoryIdentity } from "./memory_key";
 import { readMemoryClaim } from "./memory";
-import { claimQualitySignals, type ClaimQualitySignal } from "./quality_signals";
+import { repositoryQualitySignals, type ClaimQualitySignal } from "./quality_signals";
 import { findRepoRoot } from "./repo";
 import { codexSkillReferenceFiles, isGeneratedAgentSkillFile, isGeneratedSkillReferenceFile, retrievalAdoptionReference } from "./skills";
 import { prepareUpgrade, type PlannedUpgradeWrite, type UpgradeResult } from "./upgrade";
@@ -106,10 +106,11 @@ function prepare(options: RetrievalAdoptionOptions): Prepared {
       if (fs.existsSync(write.path)) fs.accessSync(write.path, fs.constants.W_OK);
     }
     const supportFingerprint = hash([...support].sort().map(file => [toPosix(file), fileFingerprint(safePath(repo.root, file))]));
-    const claims: AdoptionClaim[] = discoverFiles(memoryRoot, loaded.config.claims).map((file): AdoptionClaim => {
-      const claim = readMemoryClaim(memoryRoot, file);
-      const sourcePath = toPosix(path.relative(repo.root, file));
-      const signals: AdoptionClaim["signals"] = claimQualitySignals({ ...claim, sourcePath });
+    const claimFiles = discoverFiles(memoryRoot, loaded.config.claims).map((file) => ({ file, claim: { ...readMemoryClaim(memoryRoot, file), sourcePath: toPosix(path.relative(repo.root, file)) } }));
+    const qualitySignals = repositoryQualitySignals(claimFiles.map(({ claim }) => claim));
+    const claims: AdoptionClaim[] = claimFiles.map(({ file, claim }): AdoptionClaim => {
+      const sourcePath = claim.sourcePath;
+      const signals: AdoptionClaim["signals"] = [...(qualitySignals.get(claim.id) ?? [])];
       if (!claim.tags.some(tag => tag.startsWith("concern:"))) signals.push({ code: "UNCATEGORIZED", claimId: claim.id, path: sourcePath, field: "tags", text: claim.tags, severity: "advisory" });
       return { id: claim.id, path: sourcePath, fingerprint: hash(fs.readFileSync(file)), verificationMetadata: claim.raw.last_verified_commit == null ? "missing" : "present", verificationCheck: "not_run", signals,
         suggestedActions: signals.length ? ["Inspect the complete canonical body and eligible source within authorized scope.", "Propose and review specific metadata or required-edge diffs; never infer a verification commit from retrieval."] : [] };

@@ -195,6 +195,7 @@ ${options.commandPrefix} context --git-diff
 Use the returned contextual workflows:
 
 - If context includes matched recipes, follow them: they are the repository's procedure for this kind of task. Read their required claims and run their verification.
+- If context includes decision claims, treat them as the current defaults. If the task conflicts with one, or its \`revisit_when\` condition looks met, raise it with the user (see Challenging Decisions).
 - If context reports that no recipe matched, remember it: if the work turns out to be a repeatable procedure, add a recipe before finishing.
 - If context includes a plan stage, work that stage unless the user broadens scope.
 - If context includes profile traits, treat them as repository guidance below system, developer, user, and repository instruction-file guidance.
@@ -256,7 +257,7 @@ Do not duplicate relationship metadata in every claim file.
 
 Before finishing, review the session for knowledge a future agent would otherwise get wrong. Check these in order:
 
-1. **Decisions.** Did the user choose between options, set a product or business rule, or explain why something must work a certain way? Record a \`decision\` claim (\`${options.commandPrefix} new claim --type decision --system <system> --title "<title>"\`) with the rationale, the alternatives rejected, and who decided and when. This knowledge exists only in the conversation and cannot be recovered from code later.
+1. **Decisions.** Did the user choose between options, set a product or business rule, or explain why something must work a certain way? Record a \`decision\` claim (\`${options.commandPrefix} new claim --type decision --system <system> --title "<title>"\`) with the rationale and the alternatives rejected, and fill \`decided_by\`, \`decided_on\`, and \`evidence\`. This knowledge exists only in the conversation and cannot be recovered from code later.
 2. **Procedures.** Did you follow a repeatable multi-step procedure with repository-specific ordering, safeguards, or verification? Create or update a recipe (\`${options.commandPrefix} new recipe --system <system> --title "<title>"\`). Do not record procedures as claims.
 3. **Traps.** Did you discover a non-obvious constraint, risk, or invariant that an agent reading the code would likely miss? Record or update a claim.
 4. **Stale memory.** Did a claim or recipe you relied on turn out to be wrong or outdated? Update or deprecate it.
@@ -291,7 +292,22 @@ Do not update durable memory for formatting-only changes, speculative assumption
 
 When a one-off plan run is complete, run \`${options.commandPrefix} plans finish <id>\` or prune old local runs with \`${options.commandPrefix} plans prune\`. Promote a completed run only when it describes a reusable workflow.
 
-If memory conflicts with code, trust code and update or deprecate memory.
+## Challenging Decisions
+
+Decision claims record why the repository works the way it does today. Follow them by default, but they are not permanent: requirements, scale, costs, contracts, and teams change. Challenge a decision when:
+
+- its \`revisit_when\` condition appears to be met
+- the task cannot be done well within it, or it forces a workaround
+- its rationale depends on something that is no longer true, such as a removed dependency, a changed requirement, or a retired customer or contract
+- newer decisions, incidents, or evidence contradict it
+
+Do not silently work around a decision, and do not silently rewrite it. Tell the user which decision is in tension: cite the claim ID, its rationale, and \`decided_on\`, explain what changed, and propose options such as keeping, amending, or replacing it. Keep working within the decision until the user agrees to change it.
+
+When the user agrees to a change, record the new decision as a new claim with its own rationale, \`decided_by\`, \`decided_on\`, and evidence, including this conversation. Set the old claim to \`status: deprecated\` instead of editing its content, and add a \`replaces\` graph edge from the new claim to the old one so the history stays traceable. When the user confirms the decision still holds, keep it, and add the new evidence or a sharper \`revisit_when\` if the discussion clarified it.
+
+## When Memory and Code Disagree
+
+If a fact, rule, or constraint conflicts with code, trust code and update or deprecate the memory. If a decision conflicts with code, the code may be the bug: ask the user which one is wrong before changing either.
 `;
 }
 
@@ -556,14 +572,34 @@ Decisions are the memory most often lost, because their rationale lives in conve
 A useful decision claim states:
 
 - the decision, in one sentence, as the claim
-- the rationale: the business, product, or technical reason
+- the rationale: the business, product, or technical reason, under \`## Rationale\`
 - the alternatives considered and why they were rejected
-- who decided and when, with a ticket, PR, or conversation reference when one exists
-- the files or system the decision governs, as \`source_files\`
+- who decided and when, in \`decided_by\` and \`decided_on\` (YYYY-MM-DD)
+- where it was decided, as \`evidence\` entries
+- the files the decision governs, as \`source_files\`, or \`[]\` when it governs a system or layer rather than specific files
+- optionally \`revisit_when\`: the condition that should reopen it
 
-Search for an existing decision for the same system first. When a decision is reversed, deprecate the old claim and link the new one with a \`replaces\` relationship.
+\`\`\`yaml
+type: decision
+system: billing.invoices
+source_files: []
+decided_by: product, billing lead
+decided_on: 2026-11-04
+evidence:
+  - { type: ticket, ref: BILL-412, note: finance sign-off }
+  - { type: conversation, ref: agent session 2026-11-04 }
+revisit_when: finance moves to monthly close
+\`\`\`
+
+Evidence types are \`ticket\`, \`pr\`, \`issue\`, \`conversation\`, \`document\`, \`commit\`, and \`incident\`. A claim backed by evidence may leave \`source_files\` empty and needs no verification command; any claim type may use evidence when its knowledge lives outside code.
+
+Search for an existing decision for the same system first.
+
+Decisions can be challenged when circumstances change. Raise the conflict with the user instead of working around the decision or editing it in place. When a decision is replaced, keep the old claim as \`deprecated\`, record the new decision with its own provenance, and link them with a \`replaces\` relationship so future agents can see what changed and why. Code that contradicts a decision is not proof the decision is stale; ask before deprecating it.
 
 A workflow claim describes a durable lifecycle or invariant, such as required state transitions. It does not replace a YAML recipe. The legacy \`claim:recipe\` template remains available for compatibility, but use first-class recipes for procedures agents should execute.
+
+When cleaning up memory, run \`agent-memory audit --quality\` to rank claims with boilerplate or missing rationale, procedures stored as claims, single-file facts, overlong statements, and decisions without provenance.
 
 \`new claim\` creates a \`needs_review\`, low-confidence draft. Replace all TODO fields and run its verification before changing it to \`current\`. Set \`last_verified_commit\` to the full tested Git commit object ID when verification succeeds; \`confidence: verified\` requires that commit.
 `;

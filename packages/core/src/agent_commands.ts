@@ -38,7 +38,8 @@ export function buildAgentCommands(commandPrefix: string): AgentCommandDescripti
         `${commandPrefix} audit --git-diff`,
         `${commandPrefix} audit --git-diff --base origin/main`,
         `${commandPrefix} audit --git-diff --strict`,
-        `${commandPrefix} audit --format-version 2 --json`
+        `${commandPrefix} audit --format-version 2 --json`,
+        `${commandPrefix} audit --quality`
       ]
     },
     {

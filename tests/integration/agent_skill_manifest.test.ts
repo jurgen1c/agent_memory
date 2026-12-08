@@ -35,6 +35,12 @@ user-invocable: false
     expect(content).toContain("2. **Procedures.**");
     expect(content).toContain("A code change by itself is not a reason to write memory.");
     expect(content).not.toContain("If behavior changed, update or add atomic claims.");
+    expect(content).toContain("## Challenging Decisions");
+    expect(content).toContain("Do not silently work around a decision, and do not silently rewrite it.");
+    expect(content).toContain("If a decision conflicts with code, the code may be the bug");
+    expect(content).not.toContain("If memory conflicts with code, trust code and update or deprecate memory.");
+    const claimsReference = fs.readFileSync(path.join(path.dirname(skillPath), "references/claims.md"), "utf8");
+    expect(claimsReference).toContain("Decisions can be challenged when circumstances change.");
     expect(content).toContain("User-local global SQLite cache resolved at runtime");
     expect(content).not.toContain("`.agent-memory/memory.sqlite`");
     expect(content).toContain("templates show claim:fact");

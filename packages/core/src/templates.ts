@@ -357,8 +357,16 @@ title: {{title}}
 claim: >
   {{decision_summary}}
 
+# Files this decision governs. Use [] when the decision is recorded only in evidence.
 source_files:
   - {{source_file}}
+
+decided_by: null # person, role, or team
+decided_on: null # YYYY-MM-DD
+# Where the decision was made: ticket, pr, issue, conversation, document, commit, or incident.
+# Example: - { type: ticket, ref: ABC-123, note: product sign-off }
+evidence: []
+revisit_when: null # condition that should reopen this decision
 
 tags:
   - {{system}}

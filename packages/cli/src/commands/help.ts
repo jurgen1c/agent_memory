@@ -285,12 +285,14 @@ const TOPICS: HelpTopic[] = [
       "agent-memory audit --git-diff --base origin/main",
       "agent-memory audit --git-diff --json",
       "agent-memory audit --git-diff --strict",
-      "agent-memory audit --format-version 2 --json"
+      "agent-memory audit --format-version 2 --json",
+      "agent-memory audit --quality [--limit N] [--json]"
     ],
-    examples: ["agent-memory audit --changed-files docs/agent-memory/claims/auth/example.md", "agent-memory audit --git-diff --base origin/main"],
+    examples: ["agent-memory audit --changed-files docs/agent-memory/claims/auth/example.md", "agent-memory audit --git-diff --base origin/main", "agent-memory audit --quality"],
     agentNotes: [
       "Returns exit code 6 for strong unreviewed overlap or invalid stale markers; weak file overlap and tag-only overlap are advisory.",
       "Use --strict to retain legacy blocking behavior for every overlap and related-claim review finding.",
+      "Use --quality to rank all non-deprecated claims by advisory signals (boilerplate or missing rationale, procedures stored as claims, single-file facts, overlong claims, decisions without provenance) for rewriting or pruning. It always exits 0.",
       "Audit follows retrieval.default_format_version (legacy apps default to 1). Explicit --format-version overrides it. Use --format-version 2 for separate structure, cache, verification metadata and Git check states. Git verification never executes stored commands or establishes claim truth."
     ],
     phase: "Phase 9"

@@ -9,6 +9,7 @@ import { selectProfileTraits, type DroppedProfileTrait, type ProfileMatchDiagnos
 import { getRecipe, searchRecipeMatches, type Recipe, type RecipeMatch, type RecipeMatchReason } from "./recipes";
 import { openSqliteDatabase, type SqliteDatabase } from "./sqlite";
 import type { AgentMemoryConfig } from "./types";
+import { readClaimProvenance, type ClaimProvenance } from "./claim_provenance";
 import { toFtsPrefixQuery } from "./fts_query";
 
 export type ContextBudget = "small" | "medium" | "full";
@@ -76,6 +77,8 @@ export interface ContextClaim {
   files: Array<{ path: string; relation: string }>;
   tags: string[];
   verification: string[];
+  /** Present only when the claim records who decided, when, or evidence outside code. */
+  provenance?: ClaimProvenance;
 }
 
 export interface ContextRelatedClaim {
@@ -545,6 +548,8 @@ function hydrateClaim(database: SqliteDatabase, id: string): ContextClaim | null
   }
 
   const metadata = parseJson(row.metadata_json);
+  const provenance = readClaimProvenance(metadata);
+  const hasProvenance = Boolean(provenance.decidedBy || provenance.decidedOn || provenance.revisitWhen || provenance.evidence.length > 0);
 
   return {
     id: row.id,
@@ -558,7 +563,8 @@ function hydrateClaim(database: SqliteDatabase, id: string): ContextClaim | null
     sourcePath: row.source_path,
     files: database.all("SELECT path, relation FROM claim_files WHERE claim_id = ? ORDER BY relation, path", [id]),
     tags: database.all<{ tag: string }>("SELECT tag FROM claim_tags WHERE claim_id = ? ORDER BY tag", [id]).map((item) => item.tag),
-    verification: readStringArray(metadata, "verification")
+    verification: readStringArray(metadata, "verification"),
+    ...(hasProvenance ? { provenance } : {})
   };
 }
 
