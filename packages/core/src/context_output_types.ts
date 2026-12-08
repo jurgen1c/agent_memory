@@ -29,7 +29,8 @@ export interface ContextOutputClaim {
   sections: ContextOutputSection[];
   body?: string;
   bodySha256?: string;
-  cacheFreshness?: "current";
+  /** source_missing: a referenced source or related file no longer exists; the claim may be stale. */
+  cacheFreshness?: "current" | "source_missing";
   metadata?: Record<string, ContextOutputData>;
   associations?: { files: string[]; symbols: string[]; routes: string[]; relatedFiles?: string[] };
 }

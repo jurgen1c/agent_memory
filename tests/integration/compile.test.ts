@@ -243,7 +243,8 @@ stages:
     const databasePath = path.join(cwd, ".agent-memory/memory.sqlite");
     await dispatch(["compile"], { cwd });
     const firstCounts = readCounts(databasePath);
-    fs.unlinkSync(path.join(cwd, "src/auth.js"));
+    const claimPath = path.join(cwd, "docs/agent-memory/claims/auth/student_oauth_uid_is_tenant_scoped.md");
+    fs.writeFileSync(claimPath, fs.readFileSync(claimPath, "utf8").replace("type: fact", "type: not_a_type"));
 
     const exitCode = await runCli(
       ["compile"],
@@ -257,6 +258,57 @@ stages:
     expect(exitCode).toBe(4);
     expect(fs.existsSync(databasePath)).toBe(true);
     expect(readCounts(databasePath)).toEqual(firstCounts);
+  });
+
+  test("compiles with warnings when claims reference files that no longer exist", async () => {
+    const cwd = copyFixture(mockApp);
+    fs.renameSync(path.join(cwd, "src/tenant.js"), path.join(cwd, "src/tenancy.js"));
+
+    const compiled = await dispatch(["compile"], { cwd });
+    expect(compiled.exitCode).toBe(0);
+    expect(compiled.stdout).toContain("Agent Memory compiled.");
+    expect(compiled.stdout).toContain("Warnings: 2 referenced files no longer exist.");
+    expect(compiled.stdout).toContain("Referenced source file does not exist: src/tenant.js");
+    expect(JSON.parse((await dispatch(["compile", "--json"], { cwd })).stdout).warnings).toHaveLength(2);
+
+    // validate stays strict so the drift gets fixed.
+    expect((await dispatch(["validate"], { cwd })).exitCode).toBe(2);
+
+    const doctor = await dispatch(["doctor"], { cwd });
+    expect(doctor.stdout).toContain("[WARN] source_files: 2 claims reference 1 files that no longer exist: src/tenant.js.");
+
+    const v1 = await dispatch(["context", "--task", "student oauth", "--format-version", "1", "--json"], { cwd });
+    expect(JSON.parse(v1.stdout).matchedClaims.length).toBeGreaterThan(0);
+
+    const v2 = JSON.parse((await dispatch(["context", "--task", "student oauth", "--format-version", "2", "--json"], { cwd })).stdout);
+    expect(v2.error).toBeUndefined();
+    expect(v2.warnings).toContain("SOURCE_FILES_MISSING");
+    const freshness = Object.fromEntries(v2.claims.map((claim: { id: string; cacheFreshness: string }) => [claim.id, claim.cacheFreshness]));
+    expect(freshness["tenancy.current_tenant.required_for_student_auth"]).toBe("source_missing");
+  });
+
+  test("indexes per-claim and reverse lookups", async () => {
+    const cwd = copyFixture(mockApp);
+    await dispatch(["compile"], { cwd });
+    const database = new Database(path.join(cwd, ".agent-memory/memory.sqlite"), { readonly: true });
+
+    try {
+      const indexes = database.query<{ name: string }, []>("SELECT name FROM sqlite_master WHERE type = 'index' AND name NOT LIKE 'sqlite_%' ORDER BY name").all().map((row) => row.name);
+      expect(indexes).toEqual(expect.arrayContaining([
+        "claim_files_claim",
+        "claim_files_path",
+        "claim_relations_target",
+        "claim_routes_claim",
+        "claim_symbols_claim",
+        "claim_tags_claim",
+        "recipe_claims_claim",
+        "recipe_claims_recipe"
+      ]));
+      const plan = database.query<{ detail: string }, [string]>("EXPLAIN QUERY PLAN SELECT path FROM claim_files WHERE claim_id = ?").all("x");
+      expect(plan.map((row) => row.detail).join(" ")).toContain("claim_files_claim");
+    } finally {
+      database.close();
+    }
   });
 
   test("cleans temporary databases when replacement fails", async () => {

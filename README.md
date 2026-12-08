@@ -201,9 +201,16 @@ wrappers.
   `agent-memory registry prune`, verify every listed checkout is actually gone
   or moved, then run `agent-memory registry prune --force`.
 - **Repository moved:** run `agent-memory sync` from the new root to create its
-  new checkout-specific cache. Then use the registry doctor/prune preview before
+  new checkout-specific cache. Only `compile` and `sync` register a checkout;
+  read commands such as `query`, `context`, and `doctor` never write the registry. Then use the registry doctor/prune preview before
   removing the old stale mapping; Agent Memory never reuses or deletes it
   automatically.
+- **Claims reference files that no longer exist:** after a rename or deletion,
+  `compile` still builds the cache and lists the missing files as warnings, and
+  retrieval keeps working (v2 marks affected claims `cacheFreshness:
+  source_missing`). `validate` and `doctor` keep failing until you update the
+  claims' `source_files`/`related_files` or deprecate them. Structural errors
+  such as duplicate IDs or dangling graph edges still block compile.
 - **Duplicate or colliding `memory_key`:** do not prune an active checkout to
   hide the collision. Give one unrelated repository a distinct committed
   `memory_key`, then run `agent-memory sync`. Use

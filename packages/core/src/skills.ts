@@ -305,6 +305,8 @@ When the user agrees to a change, record the new decision as a new claim with it
 ## When Memory and Code Disagree
 
 If a fact, rule, or constraint conflicts with code, trust code and update or deprecate the memory. If a decision conflicts with code, the code may be the bug: ask the user which one is wrong before changing either.
+
+If \`compile\` warns that referenced files no longer exist, or a claim is marked \`source_missing\`, the code moved. Read the claim against the new location, then update its \`source_files\`/\`related_files\` or deprecate it before finishing; \`validate\` fails until you do.
 `;
 }
 

@@ -38,6 +38,7 @@ user-invocable: false
     expect(content).toContain("## Challenging Decisions");
     expect(content).toContain("Do not silently work around a decision, and do not silently rewrite it.");
     expect(content).toContain("If a decision conflicts with code, the code may be the bug");
+    expect(content).toContain("or a claim is marked `source_missing`, the code moved.");
     expect(content).not.toContain("If memory conflicts with code, trust code and update or deprecate memory.");
     const claimsReference = fs.readFileSync(path.join(path.dirname(skillPath), "references/claims.md"), "utf8");
     expect(claimsReference).toContain("Decisions can be challenged when circumstances change.");

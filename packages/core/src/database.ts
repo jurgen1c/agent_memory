@@ -4,7 +4,14 @@ import path from "node:path";
 import { AgentMemoryError, ConfigError } from "./errors";
 import { runGit } from "./git";
 import { deriveRepositoryIdentity } from "./memory_key";
-import { canonicalRepositoryRoot, ensureGlobalDatabaseDirectory, resolveGlobalHome, updateRegistryCheckout } from "./registry";
+import {
+  canonicalRepositoryRoot,
+  deriveCheckoutFingerprint,
+  deriveGlobalDatabasePath,
+  ensureGlobalDatabaseDirectory,
+  resolveGlobalHome,
+  updateRegistryCheckout
+} from "./registry";
 import type { SqliteDatabase } from "./sqlite";
 import type { LoadedConfig } from "./types";
 import { PACKAGE_VERSION } from "./version";
@@ -56,6 +63,13 @@ export interface ResolveConfiguredDatabaseLocationOptions {
   dbPath?: string;
   globalHome?: string;
   now?: Date;
+  /**
+   * Record this checkout in the global registry and create its database directory.
+   * Only compilation registers. Reads derive the same path without writing global
+   * state, taking the registry lock, or running Git; the database's recorded
+   * provenance is still checked when it is opened.
+   */
+  register?: boolean;
 }
 
 export function resolveConfiguredDatabaseLocation(
@@ -73,6 +87,20 @@ export function resolveConfiguredDatabaseLocation(
 
   const globalHome = options.globalHome ?? resolveGlobalHome();
   const repositoryIdentity = deriveRepositoryIdentity(repo.root);
+
+  if (!options.register) {
+    const checkoutFingerprint = deriveCheckoutFingerprint(repo.root);
+    return resolveDatabaseLocation({
+      config,
+      repoRoot: repo.root,
+      globalLocation: {
+        databasePath: deriveGlobalDatabasePath(globalHome, memoryKey, checkoutFingerprint),
+        checkoutFingerprint,
+        repositoryIdentity
+      }
+    });
+  }
+
   const registered = updateRegistryCheckout({
     globalHome,
     memoryKey,

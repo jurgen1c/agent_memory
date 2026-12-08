@@ -129,6 +129,7 @@ export async function doctorMemory(options: DoctorOptions = {}): Promise<DoctorR
       checks.push(warn("fts", "FTS table is missing.", "Run `agent-memory compile`."));
     }
 
+    checks.push(...sourceFileChecks(database, repoRoot));
     checks.push(...localPlanRunChecks(repoRoot));
   } finally {
     database.close();
@@ -270,6 +271,31 @@ function ok(name: string, message: string): DoctorCheck {
 
 function warn(name: string, message: string, remediation?: string): DoctorCheck {
   return { name, status: "warning", message, remediation };
+}
+
+/** Claims that reference renamed or deleted files still compile and retrieve, but may be stale. */
+function sourceFileChecks(database: SqliteDatabase, repoRoot: string): DoctorCheck[] {
+  if (!tableExists(database, "claim_files")) {
+    return [];
+  }
+
+  const rows = database.all<{ claim_id: string; path: string }>("SELECT claim_id, path FROM claim_files ORDER BY path, claim_id");
+  const missing = rows.filter((row) => !fs.existsSync(path.resolve(repoRoot, row.path)));
+
+  if (missing.length === 0) {
+    return [ok("source_files", "All claim source and related files exist.")];
+  }
+
+  const paths = Array.from(new Set(missing.map((row) => row.path)));
+  const claims = new Set(missing.map((row) => row.claim_id));
+  const shown = paths.slice(0, 5).join(", ");
+  return [
+    warn(
+      "source_files",
+      `${claims.size} claims reference ${paths.length} files that no longer exist: ${shown}${paths.length > 5 ? ", ..." : ""}.`,
+      "Run `agent-memory validate` to list them, then update source_files/related_files or deprecate the claims."
+    )
+  ];
 }
 
 function result(healthy: boolean, databasePath: string, repoRoot: string, checks: DoctorCheck[]): DoctorResult {

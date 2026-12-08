@@ -28,7 +28,11 @@ use code-point ID order. Reasons describe authored associations and generated
 ranking; they do not verify implementation semantics.
 
 Each selected claim includes canonical repository-relative path, complete section
-excerpts, normalized-body SHA-256, and `cacheFreshness: current`. Sections use a
+excerpts, normalized-body SHA-256, and `cacheFreshness`. It is `current`, or
+`source_missing` when a referenced source or related file no longer exists (the
+claim may be stale; output then also carries the `SOURCE_FILES_MISSING` warning).
+Reads trust the validation done at compile time, which the canonical-content
+fingerprint proves still applies, and do not revalidate. Sections use a
 CommonMark syntax tree (including setext headings, fenced/indented code and HTML
 blocks), exact LF-normalized text, heading occurrence and body-relative line.
 Query/context omit duplicate full-body/metadata payloads; complete `show` includes

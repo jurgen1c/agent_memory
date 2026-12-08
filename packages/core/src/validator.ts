@@ -24,6 +24,17 @@ export interface ValidationIssue {
   id?: string;
 }
 
+const SOURCE_DRIFT_CODE = /\.(source_files|related_files|watched_files)\.missing$/;
+
+/**
+ * A reference to a repository file that no longer exists, usually because code was
+ * renamed or deleted. Validation still fails so the claim gets fixed, but the memory
+ * itself is structurally sound, so compile and retrieval keep working.
+ */
+export function isSourceDriftIssue(issue: Pick<ValidationIssue, "code">): boolean {
+  return SOURCE_DRIFT_CODE.test(issue.code);
+}
+
 export interface ValidationResult {
   valid: boolean;
   errors: ValidationIssue[];

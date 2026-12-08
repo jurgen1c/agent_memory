@@ -62,14 +62,42 @@ describe("global storage clone and move hardening", () => {
     expect(doctor.stdout).toContain("Database does not exist");
     expect(doctor.stdout).toContain("agent-memory compile");
     expect(doctor.stdout).toContain("agent-memory sync");
+    // Reads such as doctor do not register the moved checkout; only compile/sync write the registry.
+    expect(showRegistryMemory("moved-memory", { globalHome })).toMatchObject({
+      active_checkout_count: 0,
+      stale_checkout_count: 1,
+      checkout_classification: "stale_only"
+    });
+
+    expect(runCli(movedRoot, globalHome, ["sync"]).status).toBe(0);
     expect(showRegistryMemory("moved-memory", { globalHome })).toMatchObject({
       active_checkout_count: 1,
       stale_checkout_count: 1,
       checkout_classification: "mixed"
     });
-
-    expect(runCli(movedRoot, globalHome, ["sync"]).status).toBe(0);
     expect(runCli(movedRoot, globalHome, ["doctor"]).status).toBe(0);
+  });
+
+  test("read commands do not write the global registry", () => {
+    const globalHome = makeTempPath("agent-memory-readonly-home-");
+    const repoRoot = makeGlobalRepo("agent-memory-readonly-", "readonly-memory");
+    expect(runCli(repoRoot, globalHome, ["compile"]).status).toBe(0);
+    const registryPath = path.join(globalHome, "registry.json");
+    const before = fs.readFileSync(registryPath, "utf8");
+    const beforeMtime = fs.statSync(registryPath).mtimeMs;
+
+    for (const args of [
+      ["query", "oauth"],
+      ["context", "--task", "student oauth", "--format-version", "1"],
+      ["context", "--task", "student oauth", "--format-version", "2", "--json"],
+      ["doctor"]
+    ]) {
+      const read = runCli(repoRoot, globalHome, args);
+      expect(read.status).toBe(0);
+    }
+
+    expect(fs.readFileSync(registryPath, "utf8")).toBe(before);
+    expect(fs.statSync(registryPath).mtimeMs).toBe(beforeMtime);
   });
 
   test("reports global config hash, git commit, and file freshness without treating them as identity failures", () => {

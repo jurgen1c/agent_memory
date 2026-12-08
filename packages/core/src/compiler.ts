@@ -13,7 +13,7 @@ import { runGit } from "./git";
 import { loadMemory, type LoadedMemory, type MemoryClaim, type MemoryGraphEdge, type MemoryPlanTemplate, type MemoryProfileTrait } from "./memory";
 import { canonicalRepositoryRoot } from "./registry";
 import { openSqliteDatabase, type SqliteDatabase } from "./sqlite";
-import { validateRepository, type ValidationResult } from "./validator";
+import { isSourceDriftIssue, validateRepository, type ValidationResult } from "./validator";
 import { PACKAGE_VERSION } from "./version";
 
 export interface CompileOptions {
@@ -41,6 +41,8 @@ export interface CompileResult {
     planFtsRows: number;
     profileFtsRows: number;
   };
+  /** Source drift: claims that reference files which no longer exist. Compile proceeds; validate still fails. */
+  warnings: string[];
 }
 
 interface RelationRow {
@@ -65,16 +67,21 @@ export async function compileMemory(options: CompileOptions = {}): Promise<Compi
   };
   const validation = validateRepository({ cwd: options.cwd });
 
-  if (!validation.valid) {
+  // Missing referenced files should not take memory offline after a rename or pull;
+  // structural errors still block compilation.
+  if (validation.errors.some((issue) => !isSourceDriftIssue(issue))) {
     throw new CompileValidationError(validation);
   }
+
+  const warnings = validation.errors.map((issue) => `${issue.path ? `${issue.path}: ` : ""}${issue.message}`);
 
   const memory = loadMemory(options.cwd);
   assertSnapshotUnchanged();
   const repoRoot = memory.loadedConfig.repo.root;
   const databaseLocation = resolveConfiguredDatabaseLocation({
     loaded: memory.loadedConfig,
-    dbPath: options.dbPath
+    dbPath: options.dbPath,
+    register: true
   });
   const databasePath = databaseLocation.path;
   const memoryRoot = resolveConfiguredPath(repoRoot, memory.loadedConfig.config.memory_root);
@@ -124,7 +131,8 @@ export async function compileMemory(options: CompileOptions = {}): Promise<Compi
           recipeFtsRows,
           planFtsRows,
           profileFtsRows
-        }
+        },
+        warnings
       };
     } finally {
       database.close();
@@ -203,11 +211,14 @@ CREATE TABLE claim_files (
   path TEXT NOT NULL,
   relation TEXT NOT NULL
 );
+CREATE INDEX claim_files_claim ON claim_files (claim_id);
+CREATE INDEX claim_files_path ON claim_files (path, claim_id);
 
 CREATE TABLE claim_symbols (
   claim_id TEXT NOT NULL,
   symbol TEXT NOT NULL
 );
+CREATE INDEX claim_symbols_claim ON claim_symbols (claim_id);
 
 CREATE TABLE claim_tags (
   claim_id TEXT NOT NULL,
@@ -221,11 +232,13 @@ CREATE TABLE claim_categories (
 );
 CREATE INDEX claim_categories_category ON claim_categories (category, claim_id);
 CREATE INDEX claim_tags_tag ON claim_tags (tag, claim_id);
+CREATE INDEX claim_tags_claim ON claim_tags (claim_id);
 
 CREATE TABLE claim_routes (
   claim_id TEXT NOT NULL,
   route TEXT NOT NULL
 );
+CREATE INDEX claim_routes_claim ON claim_routes (claim_id);
 
 CREATE TABLE claim_relations (
   source_claim_id TEXT NOT NULL,
@@ -239,6 +252,7 @@ CREATE TABLE claim_relations (
   metadata_json TEXT NOT NULL,
   PRIMARY KEY (source_claim_id, target_claim_id, relation, origin)
 );
+CREATE INDEX claim_relations_target ON claim_relations (target_claim_id);
 
 CREATE TABLE indexes (
   id TEXT PRIMARY KEY,
@@ -262,6 +276,8 @@ CREATE TABLE recipe_claims (
   claim_id TEXT NOT NULL,
   relation TEXT NOT NULL
 );
+CREATE INDEX recipe_claims_recipe ON recipe_claims (recipe_id);
+CREATE INDEX recipe_claims_claim ON recipe_claims (claim_id);
 
 CREATE TABLE profile_traits (
   id TEXT PRIMARY KEY,

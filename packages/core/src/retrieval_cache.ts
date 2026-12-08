@@ -9,7 +9,6 @@ import { resolveConfiguredPath, toPosix } from "./files";
 import { canonicalRepositoryRoot } from "./registry";
 import { openSqliteDatabase, type SqliteDatabase } from "./sqlite";
 import type { ContextOutputClaim, ContextOutputData, ContextOutputEdge, ContextOutputErrorCode } from "./context_output_types";
-import { validateRepository } from "./validator";
 import type { LoadedConfig } from "./types";
 
 export class RetrievalV2Error extends Error {
@@ -37,8 +36,9 @@ export async function readRetrievalCache(cwd?: string): Promise<RetrievalCache> 
     try { assertGlobalDatabaseProvenance(database, location, loaded); }
     catch { throw new RetrievalV2Error("CACHE_STALE", "Cache provenance differs from this checkout. Run agent-memory compile."); }
     if (canonicalRepositoryRoot(loaded.repo.root) !== metadata.get("repo_root") || metadata.get("canonical_content_hash") !== canonicalContentDigest(loaded)) throw new RetrievalV2Error("CACHE_STALE", "Canonical memory or checkout changed. Run agent-memory compile.");
-    const validation = validateRepository({ cwd });
-    if (!validation.valid) throw new RetrievalV2Error("VALIDATION_FAILED", "Canonical memory or source associations are invalid. Run agent-memory validate.");
+    // Compile validated this exact canonical content (the digest above proves it is
+    // unchanged), so reads skip full revalidation. Files renamed since then mark the
+    // affected claims as source_missing instead of failing every retrieval.
     const claims = hydrateClaims(database, loaded);
     const edges = database.all<ContextOutputEdge>(`SELECT source_claim_id AS sourceClaimId, target_claim_id AS targetClaimId, relation, origin, strength FROM claim_relations WHERE origin IN ('explicit', 'inferred') ORDER BY strength DESC, source_claim_id, target_claim_id, relation, origin`);
     const indexes = database.all<{ metadata_json: string }>("SELECT metadata_json FROM indexes ORDER BY id").map(row => JSON.parse(row.metadata_json));
@@ -56,10 +56,11 @@ function hydrateClaims(database: SqliteDatabase, loaded: LoadedConfig): CachedCl
     if (claimBodyDigest(row.body) !== row.body_sha256) throw new RetrievalV2Error("CACHE_STALE", "Cached body digest differs. Recompile.");
     const metadata = JSON.parse(row.metadata_json) as Record<string, ContextOutputData>;
     const strings = (key: string) => Array.isArray(metadata[key]) ? metadata[key].filter((value): value is string => typeof value === "string") : [];
+    const sourceMissing = [...strings("source_files"), ...strings("related_files")].some((file) => !fs.existsSync(path.resolve(loaded.repo.root, file)));
     return {
       id: row.id, title: row.title, claim: row.claim, system: row.system, status: row.status,
       sourcePath: toPosix(path.relative(loaded.repo.root, path.join(memoryRoot, row.source_path))), memoryPath: row.source_path,
-      body: row.body, bodySha256: row.body_sha256, cacheFreshness: "current", metadata, tags: strings("tags"),
+      body: row.body, bodySha256: row.body_sha256, cacheFreshness: sourceMissing ? "source_missing" : "current", metadata, tags: strings("tags"),
       associations: { files: normalizeChangedFiles(strings("source_files"), loaded.repo.root), symbols: strings("symbols"), routes: strings("routes") },
       relatedFiles: normalizeChangedFiles(strings("related_files"), loaded.repo.root), verification: strings("verification"),
       sections: database.all("SELECT heading, occurrence, start_line AS startLine, text FROM claim_sections WHERE claim_id = ? ORDER BY ordinal", [row.id])
