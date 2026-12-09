@@ -89,6 +89,34 @@ describe("upgrade command", () => {
     expect(delegationReference).toContain("Subagent prompt contract");
   });
 
+  test("refreshes an installed migration skill and never installs a missing one", async () => {
+    const repoRoot = makeRepo(oldConfig());
+    const migrationDir = path.join(repoRoot, ".codex/skills/repo-memory-migration");
+    fs.mkdirSync(path.join(migrationDir, "references"), { recursive: true });
+    fs.writeFileSync(path.join(migrationDir, "SKILL.md"), oldGeneratedSkill().replace("repo-memory -->", "repo-memory-migration -->"));
+    fs.writeFileSync(path.join(migrationDir, "references/reviewing-drafts.md"), "<!-- agent-memory:generated-reference repo-memory-migration/reviewing-drafts.md -->\nold\n");
+
+    const dryRun = await dispatch(["upgrade"], { cwd: repoRoot });
+    expect(dryRun.stdout).toContain("would_update  .codex/skills/repo-memory-migration/SKILL.md (refresh migration skill)");
+    expect(dryRun.stdout).toContain("would_update  .codex/skills/repo-memory-migration/references/reviewing-drafts.md");
+
+    await dispatch(["upgrade", "--write"], { cwd: repoRoot });
+    expect(fs.readFileSync(path.join(migrationDir, "SKILL.md"), "utf8")).toContain("# Repo Memory Migration Skill");
+    expect(fs.readFileSync(path.join(migrationDir, "references/reviewing-drafts.md"), "utf8")).not.toContain("\nold\n");
+    expect(fs.existsSync(path.join(migrationDir, "references/system-maps.md"))).toBe(true);
+    expect((await dispatch(["upgrade"], { cwd: repoRoot })).stdout).not.toContain("would_");
+
+    fs.writeFileSync(path.join(migrationDir, "SKILL.md"), "# Handwritten migration notes\n");
+    const custom = await dispatch(["upgrade", "--write"], { cwd: repoRoot });
+    expect(custom.stdout).toContain("repo-memory-migration/SKILL.md (custom content requires --force)");
+    expect(fs.readFileSync(path.join(migrationDir, "SKILL.md"), "utf8")).toBe("# Handwritten migration notes\n");
+
+    const withoutMigration = makeRepo(oldConfig());
+    const fresh = await dispatch(["upgrade", "--write"], { cwd: withoutMigration });
+    expect(fresh.stdout).not.toContain("repo-memory-migration");
+    expect(fs.existsSync(path.join(withoutMigration, ".codex/skills/repo-memory-migration"))).toBe(false);
+  });
+
   test("preserves wrapper-less global CLI-first mode", async () => {
     const repoRoot = makeRepo(`version: 2
 memory_root: memory

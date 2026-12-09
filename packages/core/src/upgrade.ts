@@ -9,6 +9,7 @@ import {
   isGeneratedAgentSkillFile,
   isGeneratedSkillReferenceFile,
   renderAgentSkill,
+  type AgentSkillKind,
   type AgentTarget
 } from "./skills";
 import type { AgentMemoryConfig, RepoInfo } from "./types";
@@ -491,6 +492,57 @@ function upgradeSkillFiles(
       upgradeCodexSkillReferences(repoRoot, absolutePath, config, options, actions, warnings);
     }
   }
+
+  upgradeInstalledMigrationSkills(repoRoot, config, commandPrefix, options, actions, warnings);
+}
+
+/**
+ * Refresh a migration skill that was installed next to the repo skill with
+ * `install-skill --kind migration`. Upgrade never installs one that is absent.
+ */
+function upgradeInstalledMigrationSkills(
+  repoRoot: string,
+  config: AgentMemoryConfig,
+  commandPrefix: "agent-memory" | "bin/memory",
+  options: InternalUpgradeOptions,
+  actions: UpgradeAction[],
+  warnings: string[]
+): void {
+  for (const agent of AGENT_TARGETS) {
+    const skill = config.agent_skills[agent];
+    const repoSkillPath = skill.enabled ? tryResolveConfiguredPath(repoRoot, skill.path) : null;
+
+    if (!repoSkillPath || path.basename(path.dirname(repoSkillPath)) !== "repo-memory") {
+      continue;
+    }
+
+    const absolutePath = path.join(path.dirname(path.dirname(repoSkillPath)), "repo-memory-migration", "SKILL.md");
+
+    if (!fs.existsSync(absolutePath)) {
+      continue;
+    }
+
+    const relativePath = displayRepoPath(repoRoot, absolutePath);
+    const existing = fs.readFileSync(absolutePath, "utf8");
+    const next = renderAgentSkill({ agent, kind: "migration", config, commandPrefix });
+
+    if (existing === next) {
+      actions.push({ path: relativePath, status: "skipped", detail: "already current" });
+    } else if (!options.force && !isGeneratedSkillFile(existing)) {
+      warnings.push(`Skill file ${relativePath} does not look generated; skipping to avoid overwriting user content.`);
+      actions.push({ path: relativePath, status: "skipped", detail: "custom content requires --force" });
+      continue;
+    } else if (options.write) {
+      writeUpgradeFile(options, absolutePath, next);
+      actions.push({ path: relativePath, status: "updated", detail: "refreshed migration skill" });
+    } else {
+      actions.push({ path: relativePath, status: "would_update", detail: "refresh migration skill" });
+    }
+
+    if (agent === "codex") {
+      upgradeCodexSkillReferences(repoRoot, absolutePath, config, options, actions, warnings, "migration");
+    }
+  }
 }
 
 function preserveLegacySingleAgentSelection(repoRoot: string, config: AgentMemoryConfig, warnings: string[]): void {
@@ -556,11 +608,12 @@ function upgradeCodexSkillReferences(
   config: AgentMemoryConfig,
   options: InternalUpgradeOptions,
   actions: UpgradeAction[],
-  warnings: string[]
+  warnings: string[],
+  kind: AgentSkillKind = "repo"
 ): void {
   const skillDir = path.dirname(absoluteSkillPath);
 
-  for (const reference of codexSkillReferenceFiles("repo", config)) {
+  for (const reference of codexSkillReferenceFiles(kind, config)) {
     const absolutePath = path.join(skillDir, reference.path);
     const relativePath = displayRepoPath(repoRoot, absolutePath);
     const existing = fs.existsSync(absolutePath) ? fs.readFileSync(absolutePath, "utf8") : null;

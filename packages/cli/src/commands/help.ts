@@ -381,7 +381,10 @@ const TOPICS: HelpTopic[] = [
       "agent-memory install-skill --agent generic --json"
     ],
     examples: ["agent-memory install-skill --agent codex", "agent-memory install-skill --agent codex --kind migration"],
-    agentNotes: ["Use --location for roots like .codex, .agents, or .claude; migration skills write under repo-memory-migration."],
+    agentNotes: [
+      "Use --location for roots like .codex, .agents, or .claude; migration skills write under repo-memory-migration.",
+      "Rerunning refreshes generated files and restores missing references; files without the generated marker are kept unless --force is passed."
+    ],
     phase: "Phase 10"
   },
   {

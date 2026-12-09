@@ -128,8 +128,9 @@ function parseInstallSkillArgs(args: string[]): InstallSkillCommandOptions {
 }
 
 function renderInstallSkillResult(result: SkillInstallResult): string {
+  const changed = result.actions.some((action) => action.status !== "skipped");
   const lines = [
-    "Agent Memory skill installed.",
+    changed ? "Agent Memory skill installed." : "Agent Memory skill already current; nothing changed.",
     "",
     `Repo root: ${result.repo.root}`,
     `Agent: ${result.agent}`,

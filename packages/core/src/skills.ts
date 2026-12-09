@@ -17,13 +17,13 @@ export const GENERATED_SKILL_MARKER_PREFIX = "<!-- agent-memory:generated-skill"
 
 export interface SkillInstallAction {
   path: string;
-  status: "created" | "skipped" | "overwritten";
+  status: "created" | "updated" | "skipped" | "overwritten";
   detail?: string;
 }
 
 export interface SkillReferenceWriteAction {
   path: string;
-  status: "created" | "skipped" | "overwritten";
+  status: "created" | "updated" | "skipped" | "overwritten";
   detail?: string;
 }
 
@@ -89,11 +89,22 @@ export function installAgentSkill(options: InstallAgentSkillOptions): SkillInsta
     displayPath,
     renderAgentSkill({ agent: options.agent, kind, config: loaded.config, commandPrefix }),
     Boolean(options.force),
-    actions
+    actions,
+    isGeneratedAgentSkillFile
   );
+  const customSkill = skillAction.status === "skipped" && skillAction.detail === "custom content requires --force";
 
-  if (options.agent === "codex" && skillAction.status !== "skipped") {
+  // Generated references never go next to a handwritten skill. Otherwise each
+  // reference is checked on its own, so a missing or stale one is restored even
+  // when SKILL.md itself is already current.
+  if (options.agent === "codex" && !customSkill) {
     writeCodexSkillReferences(repo.root, absolutePath, kind, Boolean(options.force), actions, loaded.config);
+  }
+
+  for (const action of actions) {
+    if (action.status === "skipped" && action.detail === "custom content requires --force") {
+      warnings.push(`${action.path} does not look generated; skipped to avoid overwriting your edits. Pass --force to replace it.`);
+    }
   }
 
   return {
@@ -465,30 +476,45 @@ export function writeCodexSkillReferences(
 
   for (const reference of codexSkillReferenceFiles(kind, config)) {
     const absolutePath = path.join(skillDir, reference.path);
-    writeFile(absolutePath, displayRepoPath(repoRoot, absolutePath), reference.content, force, actions);
+    writeFile(absolutePath, displayRepoPath(repoRoot, absolutePath), reference.content, force, actions, isGeneratedSkillReferenceFile);
   }
 }
 
+/**
+ * Reinstalling refreshes files this tool generated (they carry its marker) and
+ * leaves files without the marker alone unless force is set.
+ */
 function writeFile(
   absolutePath: string,
   displayPath: string,
   content: string,
   force: boolean,
-  actions: SkillReferenceWriteActionAccumulator
+  actions: SkillReferenceWriteActionAccumulator,
+  isGenerated: (content: string) => boolean
 ): SkillInstallAction {
   fs.mkdirSync(path.dirname(absolutePath), { recursive: true });
-  const existedBefore = fs.existsSync(absolutePath);
+  const existing = fs.existsSync(absolutePath) ? fs.readFileSync(absolutePath, "utf8") : null;
+  const existedBefore = existing !== null;
+  let action: SkillInstallAction | undefined;
 
-  if (existedBefore && !force) {
-    const action: SkillInstallAction = { path: displayPath, status: "skipped", detail: "already exists" };
+  if (existing === content) {
+    action = { path: displayPath, status: "skipped", detail: "already current" };
+  } else if (existing !== null && !force && !isGenerated(existing)) {
+    action = { path: displayPath, status: "skipped", detail: "custom content requires --force" };
+  } else if (existing !== null && !force) {
+    fs.writeFileSync(absolutePath, content);
+    action = { path: displayPath, status: "updated", detail: "refreshed generated file" };
+  }
+
+  if (action) {
     actions.push(action);
     return action;
   }
 
   fs.writeFileSync(absolutePath, content);
-  const action: SkillInstallAction = { path: displayPath, status: existedBefore ? "overwritten" : "created" };
-  actions.push(action);
-  return action;
+  const written: SkillInstallAction = { path: displayPath, status: existedBefore ? "overwritten" : "created" };
+  actions.push(written);
+  return written;
 }
 
 function displayRepoPath(repoRoot: string, absolutePath: string): string {

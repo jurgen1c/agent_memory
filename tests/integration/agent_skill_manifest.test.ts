@@ -217,6 +217,33 @@ user-invocable: false
     expect(fs.readFileSync(skillPath, "utf8")).toContain("Repository Memory Instructions");
   });
 
+  test("reinstalling refreshes generated files, restores missing references, and keeps custom ones", async () => {
+    const repoRoot = makeGitRepo();
+    expect((await dispatch(["init", "--yes", "--agent", "generic"], { cwd: repoRoot })).exitCode).toBe(0);
+    const skillDir = path.join(repoRoot, ".codex/skills/repo-memory");
+    expect((await dispatch(["install-skill", "--agent", "codex"], { cwd: repoRoot })).exitCode).toBe(0);
+
+    const again = await dispatch(["install-skill", "--agent", "codex"], { cwd: repoRoot });
+    expect(again.stdout).toContain("Agent Memory skill already current; nothing changed.");
+
+    const current = fs.readFileSync(path.join(skillDir, "SKILL.md"), "utf8");
+    fs.writeFileSync(path.join(skillDir, "SKILL.md"), current.replace("Use this skill whenever working in this repository.", "Stale generated text."));
+    fs.rmSync(path.join(skillDir, "references/recipes.md"));
+    fs.writeFileSync(path.join(skillDir, "references/profiles.md"), "# My profile notes\n");
+
+    const reinstall = await dispatch(["install-skill", "--agent", "codex"], { cwd: repoRoot });
+    expect(reinstall.exitCode).toBe(0);
+    expect(reinstall.stdout).toContain("updated     .codex/skills/repo-memory/SKILL.md (refreshed generated file)");
+    expect(reinstall.stdout).toContain("created     .codex/skills/repo-memory/references/recipes.md");
+    expect(reinstall.stdout).toContain("references/profiles.md does not look generated");
+    expect(fs.readFileSync(path.join(skillDir, "SKILL.md"), "utf8")).toBe(current);
+    expect(fs.readFileSync(path.join(skillDir, "references/profiles.md"), "utf8")).toBe("# My profile notes\n");
+
+    const forced = await dispatch(["install-skill", "--agent", "codex", "--force"], { cwd: repoRoot });
+    expect(forced.stdout).toContain("overwritten .codex/skills/repo-memory/references/profiles.md");
+    expect(fs.readFileSync(path.join(skillDir, "references/profiles.md"), "utf8")).toContain("agent-memory:generated-reference");
+  });
+
   test("does not create codex references when the main skill is skipped", async () => {
     const repoRoot = makeGitRepo();
     const init = await dispatch(["init", "--yes", "--agent", "generic"], { cwd: repoRoot });

@@ -109,6 +109,8 @@ when allowed. Existing custom wrappers are preserved for manual review.
 
 `init` is safe to rerun. Existing scaffold files are skipped unless `--force` is passed. Existing repository instructions are preserved; only the managed `agent-memory` section is appended or refreshed. Selected instruction paths are saved under `agent_instructions.paths` so `upgrade --write` refreshes every configured file. Upgrade migrates the legacy singular `agent_instructions.path` setting.
 
+After upgrading the package, run `agent-memory upgrade --write` to refresh installed skills. It refreshes the repo skill, its reference files, and a migration skill if one is installed, and it never adds a migration skill that is absent. Rerunning `install-skill` is also safe: generated files are refreshed, missing reference files are restored, and files that no longer carry the generated marker are kept unless you pass `--force`. Edits made inside generated skill files are replaced on refresh, so keep repository-specific guidance in claims, recipes, or your own instruction files.
+
 Init options:
 
 | Option | Meaning |
