@@ -280,7 +280,8 @@ function sourceFileChecks(database: SqliteDatabase, repoRoot: string): DoctorChe
   }
 
   const rows = database.all<{ claim_id: string; path: string }>("SELECT claim_id, path FROM claim_files ORDER BY path, claim_id");
-  const missing = rows.filter((row) => !fs.existsSync(path.resolve(repoRoot, row.path)));
+  const missingPaths = new Set(Array.from(new Set(rows.map((row) => row.path))).filter((file) => !fs.existsSync(path.resolve(repoRoot, file))));
+  const missing = rows.filter((row) => missingPaths.has(row.path));
 
   if (missing.length === 0) {
     return [ok("source_files", "All claim source and related files exist.")];

@@ -1,6 +1,7 @@
 // Shared helpers for the audit integration tests. Split from audit.test.ts so each
 // test file stays under Bun's 50 KB runtime-transpiler-cache threshold: Bun 1.3.0
 // fails warm runs of cached test files with "Could not resolve: node:sqlite".
+import { expect } from "bun:test";
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";

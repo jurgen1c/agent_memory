@@ -1,4 +1,6 @@
 import { describe, expect, test } from "bun:test";
+import fs from "node:fs";
+import path from "node:path";
 import {
   claimProvenanceIssues,
   formatClaimProvenance,
@@ -56,5 +58,16 @@ describe("claim provenance", () => {
       })
     ).toEqual(["Decided: 2026-11-04 by product", "Revisit when: monthly close", "Evidence: ticket BILL-412 (sign-off)"]);
     expect(formatClaimProvenance({ evidence: [] })).toEqual([]);
+  });
+
+  test("the published claim schema allows the null provenance values the decision template writes", () => {
+    const schema = JSON.parse(fs.readFileSync(path.resolve("packages/schemas/claim.schema.json"), "utf8"));
+    const nulls = { decided_by: null, decided_on: null, revisit_when: null, evidence: null };
+
+    expect(claimProvenanceIssues(nulls)).toEqual([]);
+    for (const field of Object.keys(nulls)) {
+      expect(schema.properties[field].type).toContain("null");
+    }
+    expect(schema.properties.evidence.items.properties.note.type).toContain("null");
   });
 });
