@@ -129,8 +129,16 @@ function parseInstallSkillArgs(args: string[]): InstallSkillCommandOptions {
 
 function renderInstallSkillResult(result: SkillInstallResult): string {
   const changed = result.actions.some((action) => action.status !== "skipped");
+  const keptCustom = result.actions.some((action) => action.status === "skipped" && action.detail === "custom content requires --force");
+  const headline = changed
+    ? keptCustom
+      ? "Agent Memory skill partly installed; files with local edits were kept (pass --force to replace them)."
+      : "Agent Memory skill installed."
+    : keptCustom
+      ? "Agent Memory skill not updated; files with local edits were kept (pass --force to replace them)."
+      : "Agent Memory skill already current; nothing changed.";
   const lines = [
-    changed ? "Agent Memory skill installed." : "Agent Memory skill already current; nothing changed.",
+    headline,
     "",
     `Repo root: ${result.repo.root}`,
     `Agent: ${result.agent}`,

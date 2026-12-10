@@ -1,6 +1,7 @@
 import { parseClaimSections } from "./claim_sections";
 import { hasClaimEvidence, readClaimProvenance } from "./claim_provenance";
 import { loadMemory, type MemoryClaim } from "./memory";
+import { isRetiredClaimStatus } from "./validator";
 
 export const CLAIM_QUALITY_SIGNAL_CODES = [
   "GENERIC_SUMMARY",
@@ -76,10 +77,17 @@ export function claimQualitySignals(claim: MemoryClaim): ClaimQualitySignal[] {
  * text copied across several claims. Keyed by claim ID.
  */
 export function repositoryQualitySignals(claims: MemoryClaim[]): Map<string, ClaimQualitySignal[]> {
-  const result = new Map(claims.map((claim) => [claim.id, claimQualitySignals(claim)]));
+  // Deprecated and rejected claims are already retired, so pruning advice no longer
+  // applies to them and they do not count toward shared-rationale groups.
+  const active = claims.filter((claim) => !isRetiredClaimStatus(claim.status));
+  const result = new Map(claims.map((claim) => [claim.id, [] as ClaimQualitySignal[]]));
   const byRationale = new Map<string, MemoryClaim[]>();
 
-  for (const claim of claims) {
+  for (const claim of active) {
+    result.set(claim.id, claimQualitySignals(claim));
+  }
+
+  for (const claim of active) {
     const rationale = claimRationale(claim);
 
     if (rationale !== null) {

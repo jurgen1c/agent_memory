@@ -185,16 +185,20 @@ export async function buildContext(options: BuildContextOptions): Promise<AgentC
       expandRecipeRequiredClaims(opened.database, initialMatched, recipeMatches, limits.matched),
       planContext?.stage.claimRefs ?? []
     );
-    const criticalRules = criticalRulesForClaims(opened.database, matched).slice(0, limits.matched);
-    const related = relatedClaims(opened.database, matched, depth, includeInferred).slice(0, limits.related);
+    // Baseline claims are shown, but they did not match the task, so they do not pull in
+    // critical rules, related claims, relevant files or verification steps.
+    const taskClaims = matched.filter((claim) => !fallbackIds.has(claim.id));
+    const criticalRules = criticalRulesForClaims(opened.database, taskClaims).slice(0, limits.matched);
+    const related = relatedClaims(opened.database, taskClaims, depth, includeInferred).slice(0, limits.related);
     const matchedRecipes = mergeRecipeMatches(
       opened.database,
       recipeMatches,
-      relatedRecipes(opened.database, matched.filter((claim) => !fallbackIds.has(claim.id)), uniqueChangedFiles),
+      relatedRecipes(opened.database, taskClaims, uniqueChangedFiles),
       recipeLimit,
       opened.contextDefaults.include_recipe_diagnostics
     );
     const claimsById = new Map([...criticalRules, ...matched, ...related.map((item) => item.claim)].map((claim) => [claim.id, claim]));
+    const taskContextClaims = [...claimsById.values()].filter((claim) => !fallbackIds.has(claim.id) || criticalRules.some((rule) => rule.id === claim.id));
     const profileResult = opened.contextDefaults.include_profile_traits
       ? selectProfileTraits(opened.database, {
           task: options.task,
@@ -231,13 +235,13 @@ export async function buildContext(options: BuildContextOptions): Promise<AgentC
       baselineFallback: ranked.fallback,
       relatedClaims: related,
       planStage: planContext ? toContextPlanStage(planContext.planId, planContext.stage) : undefined,
-      relevantFiles: collectRelevantFiles([...claimsById.values()], matchedRecipes, uniqueChangedFiles),
+      relevantFiles: collectRelevantFiles(taskContextClaims, matchedRecipes, uniqueChangedFiles),
       recipes: matchedRecipes.map(toPlainContextRecipe),
       matchedRecipes,
       profileTraits: profileResult.traits.map(toContextProfileTrait),
       droppedProfileTraits: opened.contextDefaults.include_profile_diagnostics ? profileResult.droppedTraits : [],
       profileDiagnostics: opened.contextDefaults.include_profile_diagnostics ? profileResult.diagnostics : { intents: [], warnings: [] },
-      verificationSteps: collectVerificationSteps([...claimsById.values()], matchedRecipes, planContext?.stage),
+      verificationSteps: collectVerificationSteps(taskContextClaims, matchedRecipes, planContext?.stage),
       warnings
     };
   } finally {
@@ -413,54 +417,77 @@ function criticalRulesForClaims(database: SqliteDatabase, claims: ContextClaim[]
   return Array.from(critical.values());
 }
 
+const RELATION_RANK: Record<string, number> = { requires: 0, constrains: 1, conflicts_with: 2 };
+
+function relationRank(relation: RelationRow): number {
+  return RELATION_RANK[relation.relation] ?? 3;
+}
+
 function relatedClaims(database: SqliteDatabase, seeds: ContextClaim[], depth: number, includeInferred: boolean): ContextRelatedClaim[] {
   const maxDepth = Math.max(0, depth);
   const seen = new Set(seeds.map((claim) => claim.id));
-  const seenRelations = new Set<string>();
   const emitted = new Set<string>();
-  const queue = seeds.map((claim) => ({ id: claim.id, depth: 0 }));
+  const usedRelations = new Set<string>();
   const related: ContextRelatedClaim[] = [];
+  let frontier = seeds.map((claim) => claim.id);
 
-  while (queue.length > 0) {
-    const current = queue.shift();
+  // Walk one depth at a time. Every edge found at a depth competes before any claim is
+  // emitted, so a claim is listed under its strongest relation no matter which seed
+  // reached it first. Each claim is listed at most once, and an edge between two
+  // seeds is listed once.
+  for (let level = 0; level < maxDepth && frontier.length > 0; level += 1) {
+    // Ties keep discovery order, so an edge between two seeds lists the later seed
+    // under the earlier, higher-ranked one.
+    const candidates = new Map<string, { relations: RelationRow[]; order: number }>();
 
-    if (!current || current.depth >= maxDepth) {
-      continue;
+    for (const currentId of frontier) {
+      const relationRows = database.all<RelationRow>(
+        `SELECT source_claim_id, target_claim_id, relation, reason, strength, origin
+         FROM claim_relations
+         WHERE (source_claim_id = ? OR target_claim_id = ?)
+           ${includeInferred ? "" : "AND origin != 'inferred'"}`,
+        [currentId, currentId]
+      );
+
+      for (const relation of relationRows) {
+        const relatedId = relation.source_claim_id === currentId ? relation.target_claim_id : relation.source_claim_id;
+
+        if (emitted.has(relatedId)) {
+          continue;
+        }
+
+        const candidate = candidates.get(relatedId) ?? { relations: [], order: candidates.size };
+        candidate.relations.push(relation);
+        candidates.set(relatedId, candidate);
+      }
     }
 
-    const relationRows = database.all<RelationRow>(
-      `SELECT source_claim_id, target_claim_id, relation, reason, strength, origin
-       FROM claim_relations
-       WHERE (source_claim_id = ? OR target_claim_id = ?)
-         ${includeInferred ? "" : "AND origin != 'inferred'"}
-       ORDER BY
-         CASE relation WHEN 'requires' THEN 0 WHEN 'constrains' THEN 1 WHEN 'conflicts_with' THEN 2 ELSE 3 END,
-         strength DESC`,
-      [current.id, current.id]
-    );
+    const nextFrontier: string[] = [];
+    const ordered = Array.from(candidates.entries())
+      .map(([relatedId, candidate]) => ({ relatedId, order: candidate.order, relations: candidate.relations.sort(compareRelations) }))
+      .sort((left, right) => compareRelations(left.relations[0], right.relations[0]) || left.order - right.order);
 
-    for (const relation of relationRows) {
-      const relatedId = relation.source_claim_id === current.id ? relation.target_claim_id : relation.source_claim_id;
-      const relationKey = `${relation.source_claim_id}\0${relation.target_claim_id}\0${relation.relation}\0${relation.origin}`;
+    for (const { relatedId, relations } of ordered) {
+      // Use the strongest edge not already listed for the other end of it.
+      const relation = relations.find((row) => !usedRelations.has(relationKeyOf(row)));
 
-      // Each claim is listed at most once. Rows are ordered so the first relation that
-      // reaches a claim is its strongest; an edge between two seeds is kept once.
-      if (seenRelations.has(relationKey) || emitted.has(relatedId)) {
+      if (!relation) {
         continue;
       }
 
+      const relationKey = relationKeyOf(relation);
       const claim = hydrateClaim(database, relatedId);
 
       if (!claim) {
         continue;
       }
 
-      seenRelations.add(relationKey);
+      usedRelations.add(relationKey);
       emitted.add(relatedId);
 
       if (!seen.has(relatedId)) {
         seen.add(relatedId);
-        queue.push({ id: relatedId, depth: current.depth + 1 });
+        nextFrontier.push(relatedId);
       }
 
       related.push({
@@ -475,9 +502,19 @@ function relatedClaims(database: SqliteDatabase, seeds: ContextClaim[], depth: n
         claim
       });
     }
+
+    frontier = nextFrontier;
   }
 
   return related;
+}
+
+function relationKeyOf(relation: RelationRow): string {
+  return `${relation.source_claim_id}\0${relation.target_claim_id}\0${relation.relation}\0${relation.origin}`;
+}
+
+function compareRelations(left: RelationRow, right: RelationRow): number {
+  return relationRank(left) - relationRank(right) || right.strength - left.strength;
 }
 
 function relatedRecipes(database: SqliteDatabase, claims: ContextClaim[], changedFiles: string[]): ContextRecipe[] {

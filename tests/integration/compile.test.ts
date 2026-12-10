@@ -285,6 +285,46 @@ stages:
     expect(v2.warnings).toContain("SOURCE_FILES_MISSING");
     const freshness = Object.fromEntries(v2.claims.map((claim: { id: string; cacheFreshness: string }) => [claim.id, claim.cacheFreshness]));
     expect(freshness["tenancy.current_tenant.required_for_student_auth"]).toBe("source_missing");
+
+    const sync = await dispatch(["sync"], { cwd });
+    expect(sync.stdout).toContain("Missing referenced files (2)");
+    expect(sync.stdout).toContain("- claims/tenancy/current_tenant_required_for_student_auth.md: Referenced source file does not exist: src/tenant.js");
+    expect(sync.stdout).toContain("- source_files: 2 claims reference 1 files that no longer exist: src/tenant.js.");
+  });
+
+  test("deprecating the claims that reference a removed file clears the drift", async () => {
+    const cwd = copyFixture(mockApp);
+    fs.rmSync(path.join(cwd, "src/tenant.js"));
+    for (const claimFile of ["tenancy/current_tenant_required_for_student_auth.md", "auth/student_oauth_uid_is_tenant_scoped.md"]) {
+      const file = path.join(cwd, "docs/agent-memory/claims", claimFile);
+      fs.writeFileSync(file, fs.readFileSync(file, "utf8").replace(/^status: current$/m, "status: deprecated"));
+    }
+    // The recipe that requires them is retired with them.
+    const recipe = path.join(cwd, "docs/agent-memory/recipes/auth/modify_student_oauth.yaml");
+    fs.writeFileSync(recipe, fs.readFileSync(recipe, "utf8").replace(/^status: current$/m, "status: deprecated"));
+
+    expect((await dispatch(["validate"], { cwd })).exitCode).toBe(0);
+    const compiled = await dispatch(["compile"], { cwd });
+    expect(compiled.exitCode).toBe(0);
+    expect(compiled.stdout).not.toContain("Warnings:");
+    expect((await dispatch(["doctor"], { cwd })).stdout).toContain("[OK] source_files");
+
+    const v2 = JSON.parse((await dispatch(["show", "tenancy.current_tenant.required_for_student_auth", "--format-version", "2", "--json"], { cwd })).stdout);
+    expect(v2.error).toBeUndefined();
+    expect(v2.warnings ?? []).not.toContain("SOURCE_FILES_MISSING");
+  });
+
+  test("v2 reads refuse a source file swapped for a symlink that leaves the repository", async () => {
+    const cwd = copyFixture(mockApp);
+    expect((await dispatch(["compile"], { cwd })).exitCode).toBe(0);
+    const outside = fs.mkdtempSync(path.join(os.tmpdir(), "agent-memory-outside-"));
+    fs.writeFileSync(path.join(outside, "secret.js"), "secret\n");
+    fs.rmSync(path.join(cwd, "src/tenant.js"));
+    fs.symlinkSync(path.join(outside, "secret.js"), path.join(cwd, "src/tenant.js"));
+
+    const v2 = JSON.parse((await dispatch(["context", "--task", "student oauth", "--format-version", "2", "--json"], { cwd })).stdout);
+    expect(v2.error?.code).toBe("VALIDATION_FAILED");
+    expect((await dispatch(["doctor"], { cwd })).stdout).toContain("files that resolve outside the repository: src/tenant.js");
   });
 
   test("indexes per-claim and reverse lookups", async () => {

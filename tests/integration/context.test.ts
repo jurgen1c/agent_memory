@@ -75,6 +75,11 @@ describe("context command", () => {
     expect(json.baselineFallback).toBe(true);
     expect(json.matchedClaims.length).toBeGreaterThan(0);
     expect(json.matchedRecipes).toEqual([]);
+    // Baseline claims did not match, so they add no related claims, files or verification.
+    expect(json.relatedClaims).toEqual([]);
+    expect(json.relevantFiles).toEqual([]);
+    expect(json.verificationSteps).toEqual([]);
+    expect(result.stdout).not.toContain("## Verification");
 
     const matched = JSON.parse((await dispatch(["context", "--task", "student oauth", "--format-version", "1", "--json"], { cwd })).stdout);
     expect(matched.baselineFallback).toBe(false);
@@ -122,6 +127,45 @@ edges:
     );
     expect(relatedIds.filter((id) => id === "ops.audit_log.records_tenant")).toHaveLength(1);
     expect(new Set(relatedIds).size).toBe(relatedIds.length);
+  });
+
+  test("lists a related claim under its strongest relation whichever seed reaches it first", async () => {
+    const cwd = copyFixture(mockApp);
+    const claimsDir = path.join(cwd, "docs/agent-memory/claims");
+    writeFactClaim(path.join(claimsDir, "auth/session_cookie_is_tenant_scoped.md"), {
+      id: "auth.session.cookie_is_tenant_scoped",
+      title: "Session cookie is tenant scoped",
+      claim: "Student session cookies carry the tenant so oauth refresh stays inside one tenant."
+    });
+    writeFactClaim(path.join(claimsDir, "ops/audit_log_records_tenant.md"), {
+      id: "ops.audit_log.records_tenant",
+      title: "Audit log records tenant",
+      claim: "Every audit log entry records the tenant that performed the action."
+    });
+    fs.writeFileSync(
+      path.join(cwd, "docs/agent-memory/graph/audit.yaml"),
+      `id: graph.audit
+name: Audit relationships
+
+edges:
+  - source: auth.student_oauth.uid_is_tenant_scoped
+    target: ops.audit_log.records_tenant
+    relation: same_area
+    strength: 90
+  - source: auth.session.cookie_is_tenant_scoped
+    target: ops.audit_log.records_tenant
+    relation: requires
+    strength: 40
+`
+    );
+    expect((await dispatch(["compile"], { cwd })).exitCode).toBe(0);
+
+    for (const task of ["student oauth session cookie", "session cookie student oauth"]) {
+      const parsed = JSON.parse((await dispatch(["context", "--task", task, "--budget", "full", "--json"], { cwd })).stdout);
+      const audit = parsed.relatedClaims.filter((related: { claim: { id: string } }) => related.claim.id === "ops.audit_log.records_tenant");
+      expect(audit).toHaveLength(1);
+      expect(audit[0].relation.relation).toBe("requires");
+    }
   });
 
   test("lists verification steps that differ only by a Run prefix once, recipes first", async () => {

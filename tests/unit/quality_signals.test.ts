@@ -93,6 +93,20 @@ describe("quality report", () => {
     expect(report.claims[0].signals.map((signal) => signal.code)).toEqual(["RATIONALE_MISSING", "SINGLE_SOURCE_FACT"]);
     expect(report.signalCounts).toEqual({ RATIONALE_MISSING: 1, PROCEDURE_AS_CLAIM: 1, SINGLE_SOURCE_FACT: 1 });
   });
+
+  test("retired claims carry no pruning signals and do not count toward shared rationale", () => {
+    const rationale = "## Why It Matters\n\nKeeps tenants apart.\n";
+    const signals = repositoryQualitySignals([
+      claim({ id: "a.one", body: rationale }),
+      claim({ id: "a.two", body: rationale }),
+      claim({ id: "a.old", status: "deprecated", type: "recipe", body: rationale }),
+      claim({ id: "a.rejected", status: "rejected", type: "recipe", body: "" })
+    ]);
+
+    expect(signals.get("a.old")).toEqual([]);
+    expect(signals.get("a.rejected")).toEqual([]);
+    expect(signals.get("a.one")?.map((signal) => signal.code)).not.toContain("RATIONALE_BOILERPLATE");
+  });
 });
 
 function claim(overrides: Partial<MemoryClaim> = {}): MemoryClaim {

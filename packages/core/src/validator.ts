@@ -35,6 +35,30 @@ export function isSourceDriftIssue(issue: Pick<ValidationIssue, "code">): boolea
   return SOURCE_DRIFT_CODE.test(issue.code);
 }
 
+/** Claims with these statuses are retired, so files they reference may be gone. */
+export const RETIRED_CLAIM_STATUSES: readonly string[] = ["deprecated", "rejected"];
+
+export function isRetiredClaimStatus(status: string | undefined): boolean {
+  return status !== undefined && RETIRED_CLAIM_STATUSES.includes(status);
+}
+
+export type RepoReferenceState = "present" | "missing" | "outside_repo";
+
+/**
+ * Checks a repo-relative file reference the way validate does: backslashes count as
+ * separators, and a path that leaves the repository, directly or through a symlink,
+ * is outside_repo even if the target exists.
+ */
+export function checkRepoReference(repoRoot: string, reference: string): RepoReferenceState {
+  const resolved = resolveRepoReference(repoRoot, reference);
+
+  if (resolved === null) {
+    return "outside_repo";
+  }
+
+  return fs.existsSync(resolved) ? "present" : "missing";
+}
+
 export interface ValidationResult {
   valid: boolean;
   errors: ValidationIssue[];
@@ -470,8 +494,10 @@ function validateClaimFields(
     );
   }
 
-  validateRepoPathReferences(claim.sourceFiles, "claim.source_files", pathContext, claim.relativePath, claim.id, true, issues);
-  validateRepoPathReferences(claim.relatedFiles, "claim.related_files", pathContext, claim.relativePath, claim.id, true, issues);
+  // A retired claim keeps its file references as history; they may point at removed code.
+  const requireExists = !isRetiredClaimStatus(claim.status);
+  validateRepoPathReferences(claim.sourceFiles, "claim.source_files", pathContext, claim.relativePath, claim.id, requireExists, issues);
+  validateRepoPathReferences(claim.relatedFiles, "claim.related_files", pathContext, claim.relativePath, claim.id, requireExists, issues);
   validateClaimSourcePolicy(claim.sourceFiles, "claim.source_files", claimSourcePolicy, pathContext.repoRoot, claim.relativePath, claim.id, issues);
   validateClaimSourcePolicy(claim.relatedFiles, "claim.related_files", claimSourcePolicy, pathContext.repoRoot, claim.relativePath, claim.id, issues);
 }
