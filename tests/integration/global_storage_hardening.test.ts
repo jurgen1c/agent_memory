@@ -48,6 +48,28 @@ describe("global storage clone and move hardening", () => {
     expect(fs.existsSync(firstDatabase)).toBe(true);
   });
 
+  test("reads refuse a global home or database directory reached through a symlink", () => {
+    const globalHome = makeTempPath("agent-memory-read-home-");
+    const repoRoot = makeGlobalRepo("agent-memory-read-checks-", "read-checks");
+    const compile = runCli(repoRoot, globalHome, ["compile", "--json"]);
+    expect(compile.status).toBe(0);
+    expect(runCli(repoRoot, globalHome, ["query", "oauth"]).status).toBe(0);
+
+    const linkedHome = path.join(makeTempPath("agent-memory-read-link-"), "home");
+    fs.symlinkSync(globalHome, linkedHome);
+    const viaLinkedHome = runCli(repoRoot, linkedHome, ["query", "oauth"]);
+    expect(viaLinkedHome.status).not.toBe(0);
+    expect(viaLinkedHome.stderr).toContain("must be a real directory");
+
+    const databaseDirectory = path.dirname(JSON.parse(compile.stdout).databasePath as string);
+    const moved = `${databaseDirectory}-real`;
+    fs.renameSync(databaseDirectory, moved);
+    fs.symlinkSync(moved, databaseDirectory);
+    const viaLinkedDirectory = runCli(repoRoot, globalHome, ["query", "oauth"]);
+    expect(viaLinkedDirectory.status).not.toBe(0);
+    expect(viaLinkedDirectory.stderr).toContain("symbolic-link component");
+  });
+
   test("detects a moved checkout as one stale mapping plus a new checkout-specific cache", () => {
     const globalHome = makeTempPath("agent-memory-move-home-");
     const originalRoot = makeGlobalRepo("agent-memory-before-move-", "moved-memory");
@@ -62,14 +84,42 @@ describe("global storage clone and move hardening", () => {
     expect(doctor.stdout).toContain("Database does not exist");
     expect(doctor.stdout).toContain("agent-memory compile");
     expect(doctor.stdout).toContain("agent-memory sync");
+    // Reads such as doctor do not register the moved checkout; only compile/sync write the registry.
+    expect(showRegistryMemory("moved-memory", { globalHome })).toMatchObject({
+      active_checkout_count: 0,
+      stale_checkout_count: 1,
+      checkout_classification: "stale_only"
+    });
+
+    expect(runCli(movedRoot, globalHome, ["sync"]).status).toBe(0);
     expect(showRegistryMemory("moved-memory", { globalHome })).toMatchObject({
       active_checkout_count: 1,
       stale_checkout_count: 1,
       checkout_classification: "mixed"
     });
-
-    expect(runCli(movedRoot, globalHome, ["sync"]).status).toBe(0);
     expect(runCli(movedRoot, globalHome, ["doctor"]).status).toBe(0);
+  });
+
+  test("read commands do not write the global registry", () => {
+    const globalHome = makeTempPath("agent-memory-readonly-home-");
+    const repoRoot = makeGlobalRepo("agent-memory-readonly-", "readonly-memory");
+    expect(runCli(repoRoot, globalHome, ["compile"]).status).toBe(0);
+    const registryPath = path.join(globalHome, "registry.json");
+    const before = fs.readFileSync(registryPath, "utf8");
+    const beforeMtime = fs.statSync(registryPath).mtimeMs;
+
+    for (const args of [
+      ["query", "oauth"],
+      ["context", "--task", "student oauth", "--format-version", "1"],
+      ["context", "--task", "student oauth", "--format-version", "2", "--json"],
+      ["doctor"]
+    ]) {
+      const read = runCli(repoRoot, globalHome, args);
+      expect(read.status).toBe(0);
+    }
+
+    expect(fs.readFileSync(registryPath, "utf8")).toBe(before);
+    expect(fs.statSync(registryPath).mtimeMs).toBe(beforeMtime);
   });
 
   test("reports global config hash, git commit, and file freshness without treating them as identity failures", () => {

@@ -3,6 +3,7 @@ import { loadConfig } from "./config";
 import { assertGlobalDatabaseProvenance, missingDatabaseGuidance, resolveConfiguredDatabaseLocation } from "./database";
 import { NotFoundError } from "./errors";
 import { openSqliteDatabase, type SqliteDatabase, type SqliteValue } from "./sqlite";
+import { toFtsPrefixQuery } from "./fts_query";
 
 export interface ClaimRecord {
   id: string;
@@ -100,7 +101,7 @@ export async function queryClaims(options: QueryOptions): Promise<QueryResult> {
   const { database, databasePath } = await openConfiguredDatabase(options.cwd);
 
   try {
-    const matchQuery = toFtsQuery(options.query);
+    const matchQuery = toFtsPrefixQuery(options.query, "AND");
     const filters = buildClaimFilters(options);
     const params: SqliteValue[] = [matchQuery, ...filters.params, options.limit];
     const rows = database.all<QueryRow>(
@@ -312,18 +313,6 @@ function buildClaimFilters(options: Pick<QueryOptions, "system" | "status" | "in
   };
 }
 
-function toFtsQuery(query: string): string {
-  const terms = query
-    .toLowerCase()
-    .match(/[a-z0-9_./:-]+/g)
-    ?.map((term) => `${term.replace(/"/g, "")}*`);
-
-  if (!terms || terms.length === 0) {
-    return '""';
-  }
-
-  return terms.join(" ");
-}
 
 function scoreFromRank(rank: number): number {
   if (rank < 0) {

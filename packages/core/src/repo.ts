@@ -57,6 +57,23 @@ export function resolveRepoOutputPath(repoRoot: string, targetPath: string): str
   }
 }
 
+/**
+ * Resolves a file that lives beside an already resolved skill file, such as its
+ * references or a sibling skill. Inside the repository the result gets the same
+ * containment and symlink checks as the skill itself. A skill configured outside the
+ * repository on purpose keeps its files beside it.
+ */
+export function resolveRepoSiblingOutputPath(repoRoot: string, absoluteBasePath: string, relativePath: string): string {
+  const target = path.join(path.dirname(absoluteBasePath), relativePath);
+  const fromRoot = path.relative(repoRoot, target);
+
+  if (fromRoot === ".." || fromRoot.startsWith(`..${path.sep}`) || path.isAbsolute(fromRoot)) {
+    return target;
+  }
+
+  return resolveRepoOutputPath(repoRoot, fromRoot);
+}
+
 export function normalizeRepoRelativePath(repoRoot: string, targetPath: string): string {
   return normalizeRepoRelative(repoRoot, targetPath, false);
 }

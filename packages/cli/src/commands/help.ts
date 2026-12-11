@@ -134,7 +134,7 @@ const TOPICS: HelpTopic[] = [
   },
   {
     name: "plans",
-    purpose: "Search plan templates and manage local generated plan runs.",
+    purpose: "Deprecated. Search plan templates and manage local generated plan runs; removal is planned for the next minor release.",
     usage: [
       "agent-memory plans templates list",
       "agent-memory plans templates show plan_template.auth.oauth_change",
@@ -154,7 +154,10 @@ const TOPICS: HelpTopic[] = [
       'agent-memory plans new --template plan_template.auth.oauth_change --task "change student oauth provider"',
       "agent-memory context --plan plan_run.20260702.oauth_change.1234abcd --stage inspect"
     ],
-    agentNotes: ["Plan runs are generated local state under .agent-memory/plans. Finish or prune them instead of treating completed runs as durable memory."],
+    agentNotes: [
+      "Deprecated: capture reusable workflows as recipes (agent-memory new recipe) and use your own task planning for one-off work. Every plans command prints a deprecation notice on stderr.",
+      "Plan runs are generated local state under .agent-memory/plans. Finish or prune them instead of treating completed runs as durable memory."
+    ],
     phase: "Contextual Workflows Phase 4"
   },
   {
@@ -285,12 +288,14 @@ const TOPICS: HelpTopic[] = [
       "agent-memory audit --git-diff --base origin/main",
       "agent-memory audit --git-diff --json",
       "agent-memory audit --git-diff --strict",
-      "agent-memory audit --format-version 2 --json"
+      "agent-memory audit --format-version 2 --json",
+      "agent-memory audit --quality [--limit N] [--json]"
     ],
-    examples: ["agent-memory audit --changed-files docs/agent-memory/claims/auth/example.md", "agent-memory audit --git-diff --base origin/main"],
+    examples: ["agent-memory audit --changed-files docs/agent-memory/claims/auth/example.md", "agent-memory audit --git-diff --base origin/main", "agent-memory audit --quality"],
     agentNotes: [
       "Returns exit code 6 for strong unreviewed overlap or invalid stale markers; weak file overlap and tag-only overlap are advisory.",
       "Use --strict to retain legacy blocking behavior for every overlap and related-claim review finding.",
+      "Use --quality to rank all non-deprecated claims by advisory signals (boilerplate or missing rationale, procedures stored as claims, single-file facts, overlong claims, decisions without provenance) for rewriting or pruning. It always exits 0.",
       "Audit follows retrieval.default_format_version (legacy apps default to 1). Explicit --format-version overrides it. Use --format-version 2 for separate structure, cache, verification metadata and Git check states. Git verification never executes stored commands or establishes claim truth."
     ],
     phase: "Phase 9"
@@ -376,7 +381,10 @@ const TOPICS: HelpTopic[] = [
       "agent-memory install-skill --agent generic --json"
     ],
     examples: ["agent-memory install-skill --agent codex", "agent-memory install-skill --agent codex --kind migration"],
-    agentNotes: ["Use --location for roots like .codex, .agents, or .claude; migration skills write under repo-memory-migration."],
+    agentNotes: [
+      "Use --location for roots like .codex, .agents, or .claude; migration skills write under repo-memory-migration.",
+      "Rerunning refreshes unedited generated files and restores missing references; edited, hand-written, and pre-hash generated files are kept unless --force is passed (upgrade --write refreshes pre-hash files)."
+    ],
     phase: "Phase 10"
   },
   {
@@ -450,7 +458,7 @@ export function renderHelp(topicName?: string): string {
     "  show                 Show one compiled claim.",
     "  system               Summarize compiled memory for one system.",
     "  recipes              List, search, and show reusable workflow recipes.",
-    "  plans                Search workflow templates and manage generated plan runs.",
+    "  plans                Deprecated: search workflow templates and manage plan runs.",
     "  profiles             Match task-specific profile traits for context guidance.",
     "  registry             Inspect and maintain global registry state.",
     "  context              Build agent-ready task or file context.",

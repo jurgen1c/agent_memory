@@ -109,6 +109,8 @@ when allowed. Existing custom wrappers are preserved for manual review.
 
 `init` is safe to rerun. Existing scaffold files are skipped unless `--force` is passed. Existing repository instructions are preserved; only the managed `agent-memory` section is appended or refreshed. Selected instruction paths are saved under `agent_instructions.paths` so `upgrade --write` refreshes every configured file. Upgrade migrates the legacy singular `agent_instructions.path` setting.
 
+After upgrading the package, run `agent-memory upgrade --write` to refresh installed skills. It refreshes the repo skill, its reference files, and a migration skill if one is installed, and it never adds a migration skill that is absent. Rerunning `install-skill` is also safe: unedited generated files are refreshed and missing reference files are restored. Each generated file ends with a hash of its content, so a file you have edited is kept, along with any file the tool did not generate, unless you pass `--force`. Files generated before this hash existed cannot be checked for edits, so `install-skill` keeps them and `upgrade --write` refreshes them once, as it always has. Prefer keeping repository-specific guidance in claims, recipes, or your own instruction files.
+
 Init options:
 
 | Option | Meaning |
@@ -201,9 +203,16 @@ wrappers.
   `agent-memory registry prune`, verify every listed checkout is actually gone
   or moved, then run `agent-memory registry prune --force`.
 - **Repository moved:** run `agent-memory sync` from the new root to create its
-  new checkout-specific cache. Then use the registry doctor/prune preview before
+  new checkout-specific cache. Only `compile` and `sync` register a checkout;
+  read commands such as `query`, `context`, and `doctor` never write the registry. Then use the registry doctor/prune preview before
   removing the old stale mapping; Agent Memory never reuses or deletes it
   automatically.
+- **Claims reference files that no longer exist:** after a rename or deletion,
+  `compile` still builds the cache and lists the missing files as warnings, and
+  retrieval keeps working (v2 marks affected claims `cacheFreshness:
+  source_missing`). `validate` and `doctor` keep failing until you update the
+  claims' `source_files`/`related_files` or deprecate them. Structural errors
+  such as duplicate IDs or dangling graph edges still block compile.
 - **Duplicate or colliding `memory_key`:** do not prune an active checkout to
   hide the collision. Give one unrelated repository a distinct committed
   `memory_key`, then run `agent-memory sync`. Use
@@ -247,13 +256,10 @@ agent-memory context --changed-files src/auth.js
 agent-memory context --git-diff
 ```
 
-When a repository has workflow memory, `context` can also include matched recipes, plan-stage context, and task-specific profile traits:
+When a repository has workflow memory, `context` can also include matched recipes and task-specific profile traits:
 
 ```bash
 agent-memory recipes search "student oauth"
-agent-memory plans suggest --task "change student oauth provider"
-agent-memory plans new --template plan_template.auth.oauth_change --task "change student oauth provider"
-agent-memory context --plan plan_run.20260702.oauth_change.1234abcd --stage inspect
 agent-memory profiles match --task "review auth changes" --changed-files src/auth.js
 ```
 
@@ -293,7 +299,7 @@ Use `agent-memory help <command>` for full usage and examples.
 | `show` | Show one claim and optionally graph-related claims. |
 | `system` | Summarize claims, recipes, watched files, and graph activity for one system. |
 | `recipes` | List, search, and show reusable workflow recipes. |
-| `plans` | Search plan templates and manage generated local plan runs. |
+| `plans` | Deprecated. Search plan templates and manage generated local plan runs. |
 | `profiles` | List, inspect, and match task-specific profile traits. |
 | `context` | Build task-ready context from a task, changed files, or git diff. |
 | `coverage` | Check whether changed watched files have related memory updates or waivers. |
@@ -340,7 +346,7 @@ Command usage cheat sheet:
 | `profiles match` | Task, changed files, recipe, system, alias, or explicit trait. | `--task <task>`, `--changed-files <files...>`, `--recipe <id>`, `--system <system>`, `--profile <alias>`, `--profile-trait <id>`, `--json` |
 | `context` | One of `--task`, `--changed-files`, `--git-diff`, `--recipe`, or `--plan`. | `--stage <id>`, `--profile <alias>`, `--profile-trait <id>`, `--budget small`, `--budget medium`, `--budget full`, `--depth <n>`, `--include-inferred`, `--no-include-inferred`, `--json` |
 | `coverage` | `--changed-files` or `--git-diff`. | `--base <ref>` with `--git-diff`, `--json` |
-| `audit` | `--changed-files` or `--git-diff` on v1; optional on v2. | `--base <ref>` with `--git-diff`, `--strict`, `--json`, `--format-version 1|2` |
+| `audit` | `--changed-files` or `--git-diff` on v1; optional on v2 and with `--quality`. | `--base <ref>` with `--git-diff`, `--strict`, `--json`, `--format-version 1|2`, `--quality [--limit N]` |
 | `doctor` | None. | `--json` |
 | `sync` | None. | `--json` |
 | `upgrade` | None. Dry-run by default. | `--write`, `--force`, `--json`, `--global`, `--memory-key <key>` |
@@ -358,9 +364,6 @@ agent-memory show auth.student_oauth.uid_is_tenant_scoped --include-related
 agent-memory system auth --json
 agent-memory recipes search "student oauth"
 agent-memory context --recipe recipe.auth.modify_student_oauth
-agent-memory plans suggest --task "change student oauth provider"
-agent-memory plans next plan_run.20260702.oauth_change.1234abcd
-agent-memory plans finish plan_run.20260702.oauth_change.1234abcd --confirm-unresolved
 agent-memory profiles match --task "review auth changes" --profile review
 agent-memory context --task "review auth changes" --profile review
 agent-memory ui --port 0
@@ -390,7 +393,9 @@ agent-memory context --recipe recipe.auth.modify_student_oauth
 
 `context --task` automatically includes matching recipes when they are relevant. Recipe `required_claims` are pulled into context so the agent does not need a second lookup for the constraints that make the recipe safe to follow.
 
-### Plans
+### Plans (Deprecated)
+
+Plans are deprecated and will be removed in the next minor release. Neither consuming repository used them, and plan runs duplicate the task planning coding agents already do. Capture reusable workflows as recipes with ordered steps, and keep one-off execution state in the agent's own plan. Every `plans` command and `context --plan` prints a deprecation notice on stderr; JSON output on stdout is unchanged. Existing templates and runs keep working until removal.
 
 Plan templates are reusable staged workflows stored under `docs/agent-memory/plans/**/*.yaml`. Plan runs are local generated state stored under `.agent-memory/plans/`.
 
@@ -505,12 +510,55 @@ Every durable claim should include:
 - `confidence`: `low`, `medium`, `high`, or `verified`.
 - `severity`: `info`, `normal`, `important`, or `critical`.
 - `claim`: the atomic statement agents should rely on.
-- `source_files`: code or docs that support the claim.
+- `source_files`: code or docs that support the claim. May be `[]` when `evidence` backs knowledge that is not in code.
 - `verification`: concrete checks a future agent can run.
 - `last_verified_commit`: the full tested Git commit object ID, or `null` until verification is complete; movable refs such as branches and `HEAD` are invalid.
 - `tags`: routing keywords for retrieval.
 
 Use `current` for checked knowledge. Use `needs_verification` or `needs_review` for plausible but unverified memory. `confidence: verified` requires a recorded `last_verified_commit`. Audit warns when a claim's supporting files changed after that commit. If code conflicts with memory, trust code and update or deprecate the claim.
+
+### Decisions and Knowledge Outside Code
+
+Business and product decisions usually have no source file that proves them: their rationale lives in a ticket, PR, or conversation. Record them as `decision` claims with provenance:
+
+```yaml
+type: decision
+system: billing.invoices
+source_files: []
+decided_by: product, billing lead
+decided_on: 2026-11-04
+evidence:
+  - { type: ticket, ref: BILL-412, note: finance sign-off }
+  - { type: conversation, ref: agent session 2026-11-04 }
+revisit_when: finance moves to monthly close
+```
+
+`evidence` entries need a `type` (`ticket`, `pr`, `issue`, `conversation`, `document`, `commit`, or `incident`) and a `ref`, with an optional `note`. Any claim type may use `evidence`. A claim backed by evidence may leave `source_files` empty and needs no verification command. `decided_on` must be a `YYYY-MM-DD` date. `show` and `context` print provenance under the claim. Put the rationale and rejected alternatives in the claim body under `## Rationale` and `## Alternatives Considered`.
+
+Decisions are defaults, not permanent rules. The generated skill tells agents to follow them, but to raise a decision with the user when its `revisit_when` condition looks met, its rationale no longer holds, or the task conflicts with it, rather than working around it or editing it silently. A replaced decision stays in memory as `deprecated`, and the new decision links to it with a `replaces` graph edge, so the history of why things changed remains retrievable.
+
+### Reviewing Memory Quality
+
+```bash
+agent-memory audit --quality
+agent-memory audit --quality --limit 100
+agent-memory audit --quality --json
+```
+
+The quality report reads canonical files only (no cache or Git) and ranks non-deprecated claims by advisory signals:
+
+| Signal | Meaning |
+| --- | --- |
+| `RATIONALE_BOILERPLATE` | The same rationale text appears in three or more claims. |
+| `RATIONALE_MISSING` | No `Why It Matters`, `Rationale`, or `Why It Was Deprecated` text. |
+| `PROCEDURE_AS_CLAIM` | A `type: recipe` claim that should be a first-class recipe. |
+| `SINGLE_SOURCE_FACT` | A fact backed by one non-test file, which may only restate that file. |
+| `CLAIM_TOO_LONG` | A claim statement over 120 words. |
+| `DECISION_PROVENANCE_MISSING` | A decision without `decided_on`, or without both evidence and source files. |
+
+Signals never fail the command. Use them to rewrite claims around what a future agent would get wrong, convert procedures to recipes, and deprecate claims that restate code.
+
+### Recipe Scaffolding
 
 Create reusable procedures as first-class recipes:
 

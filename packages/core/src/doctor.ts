@@ -9,6 +9,7 @@ import {
 } from "./database";
 import { canonicalMemoryFileInventory, discoverCanonicalMemoryFiles, resolveConfiguredPath } from "./files";
 import { runGit } from "./git";
+import { checkRepoReference, RETIRED_CLAIM_STATUSES } from "./validator";
 import { openSqliteDatabase, type SqliteDatabase } from "./sqlite";
 import { PACKAGE_VERSION } from "./version";
 import { parseYaml } from "./yaml";
@@ -129,6 +130,7 @@ export async function doctorMemory(options: DoctorOptions = {}): Promise<DoctorR
       checks.push(warn("fts", "FTS table is missing.", "Run `agent-memory compile`."));
     }
 
+    checks.push(...sourceFileChecks(database, repoRoot));
     checks.push(...localPlanRunChecks(repoRoot));
   } finally {
     database.close();
@@ -270,6 +272,50 @@ function ok(name: string, message: string): DoctorCheck {
 
 function warn(name: string, message: string, remediation?: string): DoctorCheck {
   return { name, status: "warning", message, remediation };
+}
+
+/** Claims that reference renamed or deleted files still compile and retrieve, but may be stale. */
+function sourceFileChecks(database: SqliteDatabase, repoRoot: string): DoctorCheck[] {
+  if (!tableExists(database, "claim_files")) {
+    return [];
+  }
+
+  // Retired claims may reference removed files; validate does not check them either.
+  const retired = RETIRED_CLAIM_STATUSES.map(() => "?").join(", ");
+  const rows = database.all<{ claim_id: string; path: string }>(
+    `SELECT f.claim_id, f.path FROM claim_files f JOIN claims c ON c.id = f.claim_id
+     WHERE c.status NOT IN (${retired}) ORDER BY f.path, f.claim_id`,
+    [...RETIRED_CLAIM_STATUSES]
+  );
+  const states = new Map(Array.from(new Set(rows.map((row) => row.path))).map((file) => [file, checkRepoReference(repoRoot, file)]));
+  const checks: DoctorCheck[] = [];
+
+  for (const state of ["missing", "outside_repo"] as const) {
+    const affected = rows.filter((row) => states.get(row.path) === state);
+
+    if (affected.length === 0) {
+      continue;
+    }
+
+    const paths = Array.from(new Set(affected.map((row) => row.path)));
+    const claims = new Set(affected.map((row) => row.claim_id));
+    const shown = `${paths.slice(0, 5).join(", ")}${paths.length > 5 ? ", ..." : ""}`;
+    checks.push(
+      state === "missing"
+        ? warn(
+            "source_files",
+            `${claims.size} claims reference ${paths.length} files that no longer exist: ${shown}.`,
+            "Run `agent-memory validate` to list them, then update source_files/related_files, or deprecate claims that no longer apply."
+          )
+        : warn(
+            "source_files",
+            `${claims.size} claims reference ${paths.length} files that resolve outside the repository: ${shown}.`,
+            "Run `agent-memory validate` to list them, then point the claims at files inside the repository."
+          )
+    );
+  }
+
+  return checks.length > 0 ? checks : [ok("source_files", "All claim source and related files exist.")];
 }
 
 function result(healthy: boolean, databasePath: string, repoRoot: string, checks: DoctorCheck[]): DoctorResult {

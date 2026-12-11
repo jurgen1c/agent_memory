@@ -194,6 +194,28 @@ export function deriveGlobalDatabasePath(
   return path.join(paths.databases, memoryKey, checkoutFingerprint, "memory.sqlite");
 }
 
+/**
+ * Read-only counterpart of ensureGlobalDatabaseDirectory: creates nothing, but applies
+ * the same private-home and symlink checks before a read opens the database.
+ */
+export function resolveGlobalDatabasePathForRead(
+  globalHome: string,
+  memoryKey: string,
+  checkoutFingerprint: string
+): string {
+  const home = path.resolve(globalHome);
+
+  if (!pathExistsIncludingSymlink(home)) {
+    return deriveGlobalDatabasePath(home, memoryKey, checkoutFingerprint);
+  }
+
+  assertPrivateGlobalHome(home);
+  const realHome = normalizeCanonicalPath(fs.realpathSync(home));
+  const databasePath = deriveGlobalDatabasePath(realHome, memoryKey, checkoutFingerprint);
+  assertDatabasePathContained(realHome, databasePath);
+  return databasePath;
+}
+
 export function ensureGlobalDatabaseDirectory(
   globalHome: string,
   memoryKey: string,

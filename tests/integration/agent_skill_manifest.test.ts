@@ -5,6 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { dispatch, runCli } from "../../packages/cli/src/router";
 import { wrapperTemplate } from "../../packages/core/src/init";
+import { stampGeneratedContent } from "../../packages/core/src/skills";
 import { PACKAGE_VERSION } from "../../packages/core/src/version";
 
 describe("install-skill command", () => {
@@ -21,7 +22,7 @@ describe("install-skill command", () => {
     expect(result.stdout).toContain("created");
     expect(content.startsWith(`---
 name: repo-memory
-description: Use this skill whenever working in this repository to sync and retrieve agent-memory context before code changes and update durable claims when behavior or critical repository knowledge changes.
+description: Use this skill whenever working in this repository to sync and retrieve agent-memory context before code changes, follow matched recipes, and before finishing record decisions, reusable procedures, and non-obvious constraints that future agents would otherwise get wrong.
 version: ${PACKAGE_VERSION}
 user-invocable: false
 ---
@@ -31,6 +32,17 @@ user-invocable: false
 `)).toBe(true);
     expect(content).toContain("agent-memory sync");
     expect(content).toContain("agent-memory audit --git-diff");
+    expect(content).toContain("1. **Decisions.**");
+    expect(content).toContain("2. **Procedures.**");
+    expect(content).toContain("A code change by itself is not a reason to write memory.");
+    expect(content).not.toContain("If behavior changed, update or add atomic claims.");
+    expect(content).toContain("## Challenging Decisions");
+    expect(content).toContain("Do not silently work around a decision, and do not silently rewrite it.");
+    expect(content).toContain("If a decision conflicts with code, the code may be the bug");
+    expect(content).toContain("or a claim is marked `source_missing`, the code moved.");
+    expect(content).not.toContain("If memory conflicts with code, trust code and update or deprecate memory.");
+    const claimsReference = fs.readFileSync(path.join(path.dirname(skillPath), "references/claims.md"), "utf8");
+    expect(claimsReference).toContain("Decisions can be challenged when circumstances change.");
     expect(content).toContain("User-local global SQLite cache resolved at runtime");
     expect(content).not.toContain("`.agent-memory/memory.sqlite`");
     expect(content).toContain("templates show claim:fact");
@@ -39,11 +51,12 @@ user-invocable: false
     expect(content).toContain("references/claims.md");
     expect(content).toContain("references/memory-worthiness.md");
     expect(content).toContain("references/contextual-workflows.md");
-    expect(content).toContain("references/plans.md");
+    expect(content).not.toContain("references/plans.md");
+    expect(content).toContain("use your own task planning");
     expect(content).toContain("references/profiles.md");
     expect(content).toContain("references/delegation.md");
     expect(content).toContain("If context includes matched recipes");
-    expect(content).toContain("plans finish <id>");
+    expect(content).not.toContain("plans finish <id>");
     expect(fs.existsSync(path.join(repoRoot, ".codex/skills/repo-memory/references/claims.md"))).toBe(true);
     expect(fs.existsSync(path.join(repoRoot, ".codex/skills/repo-memory/references/memory-worthiness.md"))).toBe(true);
     expect(fs.existsSync(path.join(repoRoot, ".codex/skills/repo-memory/references/contextual-workflows.md"))).toBe(true);
@@ -60,7 +73,7 @@ user-invocable: false
       "Matched Recipes"
     );
     expect(fs.readFileSync(path.join(repoRoot, ".codex/skills/repo-memory/references/plans.md"), "utf8")).toContain(
-      "plans new --template"
+      "# Plans (Deprecated)"
     );
     expect(fs.readFileSync(path.join(repoRoot, ".codex/skills/repo-memory/references/profiles.md"), "utf8")).toContain(
       "profiles match"
@@ -92,7 +105,8 @@ user-invocable: false
     expect(fs.existsSync(skillPath)).toBe(true);
     expect(fs.readFileSync(skillPath, "utf8")).toContain("agent-memory context --git-diff");
     expect(fs.readFileSync(skillPath, "utf8")).toContain("If context includes matched recipes");
-    expect(fs.readFileSync(skillPath, "utf8")).toContain("plans finish <id>");
+    expect(fs.readFileSync(skillPath, "utf8")).not.toContain("plans finish <id>");
+    expect(fs.readFileSync(skillPath, "utf8")).not.toContain("plans suggest");
     expect(fs.readFileSync(skillPath, "utf8")).not.toContain("references/claims.md");
   });
 
@@ -202,6 +216,93 @@ user-invocable: false
     expect(overwritten.exitCode).toBe(0);
     expect(overwritten.stdout).toContain("overwritten");
     expect(fs.readFileSync(skillPath, "utf8")).toContain("Repository Memory Instructions");
+  });
+
+  test("reinstalling refreshes generated files, restores missing references, and keeps custom ones", async () => {
+    const repoRoot = makeGitRepo();
+    expect((await dispatch(["init", "--yes", "--agent", "generic"], { cwd: repoRoot })).exitCode).toBe(0);
+    const skillDir = path.join(repoRoot, ".codex/skills/repo-memory");
+    expect((await dispatch(["install-skill", "--agent", "codex"], { cwd: repoRoot })).exitCode).toBe(0);
+
+    const again = await dispatch(["install-skill", "--agent", "codex"], { cwd: repoRoot });
+    expect(again.stdout).toContain("Agent Memory skill already current; nothing changed.");
+
+    const current = fs.readFileSync(path.join(skillDir, "SKILL.md"), "utf8");
+    // An older release generated different text and stamped it with its own hash.
+    const olderRelease = stampGeneratedContent(withoutContentHash(current).replace("Use this skill whenever working in this repository.", "Stale generated text."));
+    fs.writeFileSync(path.join(skillDir, "SKILL.md"), olderRelease);
+    fs.rmSync(path.join(skillDir, "references/recipes.md"));
+    fs.writeFileSync(path.join(skillDir, "references/profiles.md"), "# My profile notes\n");
+
+    const reinstall = await dispatch(["install-skill", "--agent", "codex"], { cwd: repoRoot });
+    expect(reinstall.exitCode).toBe(0);
+    expect(reinstall.stdout).toContain("updated     .codex/skills/repo-memory/SKILL.md (refreshed generated file)");
+    expect(reinstall.stdout).toContain("created     .codex/skills/repo-memory/references/recipes.md");
+    expect(reinstall.stdout).toContain("references/profiles.md has local edits or was not generated by agent-memory");
+    expect(fs.readFileSync(path.join(skillDir, "SKILL.md"), "utf8")).toBe(current);
+    expect(fs.readFileSync(path.join(skillDir, "references/profiles.md"), "utf8")).toBe("# My profile notes\n");
+
+    const forced = await dispatch(["install-skill", "--agent", "codex", "--force"], { cwd: repoRoot });
+    expect(forced.stdout).toContain("overwritten .codex/skills/repo-memory/references/profiles.md");
+    expect(fs.readFileSync(path.join(skillDir, "references/profiles.md"), "utf8")).toContain("agent-memory:generated-reference");
+  });
+
+  test("reinstalling keeps a generated skill that was edited locally", async () => {
+    const repoRoot = makeGitRepo();
+    expect((await dispatch(["init", "--yes", "--agent", "generic"], { cwd: repoRoot })).exitCode).toBe(0);
+    expect((await dispatch(["install-skill", "--agent", "codex"], { cwd: repoRoot })).exitCode).toBe(0);
+    const skillPath = path.join(repoRoot, ".codex/skills/repo-memory/SKILL.md");
+    const edited = fs.readFileSync(skillPath, "utf8").replace("# Repo Memory Skill", "# Repo Memory Skill\n\nTeam note: run the billing fixtures first.");
+    fs.writeFileSync(skillPath, edited);
+
+    const reinstall = await dispatch(["install-skill", "--agent", "codex"], { cwd: repoRoot });
+    expect(reinstall.exitCode).toBe(0);
+    expect(reinstall.stdout).toContain("Agent Memory skill not updated; files with local edits or from an older release were kept");
+    expect(reinstall.stdout).toContain("skipped     .codex/skills/repo-memory/SKILL.md (custom content requires --force)");
+    expect(fs.readFileSync(skillPath, "utf8")).toBe(edited);
+
+    const genericPath = path.join(repoRoot, "docs/agent-memory/AGENT_SKILL.md");
+    const genericEdited = `${fs.readFileSync(genericPath, "utf8")}\nTeam note.\n`;
+    fs.writeFileSync(genericPath, genericEdited);
+    const upgraded = await dispatch(["upgrade", "--write"], { cwd: repoRoot });
+    expect(upgraded.stdout).toContain("docs/agent-memory/AGENT_SKILL.md (custom content requires --force)");
+    expect(fs.readFileSync(genericPath, "utf8")).toBe(genericEdited);
+
+    const forced = await dispatch(["install-skill", "--agent", "codex", "--force"], { cwd: repoRoot });
+    expect(forced.stdout).toContain("overwritten .codex/skills/repo-memory/SKILL.md");
+    expect(fs.readFileSync(skillPath, "utf8")).not.toContain("Team note");
+  });
+
+  test("install-skill keeps a pre-hash generated file and upgrade refreshes it", async () => {
+    const repoRoot = makeGitRepo();
+    expect((await dispatch(["init", "--yes", "--agent", "generic"], { cwd: repoRoot })).exitCode).toBe(0);
+    const skillPath = path.join(repoRoot, "docs/agent-memory/AGENT_SKILL.md");
+    const legacy = `${withoutContentHash(fs.readFileSync(skillPath, "utf8"))}\nTeam note from before content hashes.\n`;
+    fs.writeFileSync(skillPath, legacy);
+
+    const reinstall = await dispatch(["install-skill", "--agent", "generic"], { cwd: repoRoot });
+    expect(reinstall.stdout).toContain("generated by an older release; run upgrade --write or pass --force");
+    expect(reinstall.stdout).toContain("Run `agent-memory upgrade --write` to refresh it, or pass --force.");
+    expect(fs.readFileSync(skillPath, "utf8")).toBe(legacy);
+
+    expect((await dispatch(["upgrade", "--write"], { cwd: repoRoot })).stdout).toContain("docs/agent-memory/AGENT_SKILL.md (refreshed skill)");
+    expect(fs.readFileSync(skillPath, "utf8")).not.toContain("Team note");
+    expect((await dispatch(["install-skill", "--agent", "generic"], { cwd: repoRoot })).stdout).toContain("already current; nothing changed");
+  });
+
+  test("CRLF checkouts of generated files count as unedited", async () => {
+    const repoRoot = makeGitRepo();
+    expect((await dispatch(["init", "--yes", "--agent", "generic"], { cwd: repoRoot })).exitCode).toBe(0);
+    const skillPath = path.join(repoRoot, "docs/agent-memory/AGENT_SKILL.md");
+    const current = fs.readFileSync(skillPath, "utf8");
+    fs.writeFileSync(skillPath, current.replaceAll("\n", "\r\n"));
+    expect((await dispatch(["install-skill", "--agent", "generic"], { cwd: repoRoot })).stdout).toContain("already current; nothing changed");
+    expect((await dispatch(["upgrade"], { cwd: repoRoot })).stdout).toContain("docs/agent-memory/AGENT_SKILL.md (already current)");
+
+    const olderRelease = stampGeneratedContent(withoutContentHash(current).replace("# Repository Memory Instructions", "# Old Title"));
+    fs.writeFileSync(skillPath, olderRelease.replaceAll("\n", "\r\n"));
+    expect((await dispatch(["install-skill", "--agent", "generic"], { cwd: repoRoot })).stdout).toContain("(refreshed generated file)");
+    expect(fs.readFileSync(skillPath, "utf8")).toBe(current);
   });
 
   test("does not create codex references when the main skill is skipped", async () => {
@@ -492,4 +593,8 @@ function quietStreams(onStderr: (chunk: string) => void) {
       }
     }
   };
+}
+
+function withoutContentHash(content: string): string {
+  return content.replace(/<!-- agent-memory:content-sha256 [0-9a-f]{64} -->\n$/, "");
 }

@@ -9,6 +9,8 @@ import { selectProfileTraits, type DroppedProfileTrait, type ProfileMatchDiagnos
 import { getRecipe, searchRecipeMatches, type Recipe, type RecipeMatch, type RecipeMatchReason } from "./recipes";
 import { openSqliteDatabase, type SqliteDatabase } from "./sqlite";
 import type { AgentMemoryConfig } from "./types";
+import { presentClaimProvenance, type ClaimProvenance } from "./claim_provenance";
+import { toFtsPrefixQuery } from "./fts_query";
 
 export type ContextBudget = "small" | "medium" | "full";
 
@@ -35,6 +37,8 @@ export interface AgentContext {
   depth: number;
   criticalRules: ContextClaim[];
   matchedClaims: ContextClaim[];
+  /** True when nothing matched the task or files and matchedClaims holds baseline claims instead. */
+  baselineFallback: boolean;
   relatedClaims: ContextRelatedClaim[];
   planStage?: ContextPlanStage;
   relevantFiles: string[];
@@ -75,6 +79,8 @@ export interface ContextClaim {
   files: Array<{ path: string; relation: string }>;
   tags: string[];
   verification: string[];
+  /** Present only when the claim records who decided, when, or evidence outside code. */
+  provenance?: ClaimProvenance;
 }
 
 export interface ContextRelatedClaim {
@@ -157,35 +163,48 @@ export async function buildContext(options: BuildContextOptions): Promise<AgentC
     const explicitProfileTraitIds = Array.from(new Set([...(options.profileTraitIds ?? []), ...(planContext?.stage.profileTraits ?? [])]));
     const limits = BUDGET_LIMITS[budget];
     const recipeLimit = Math.min(opened.contextDefaults.recipe_match_limit, limits.recipes);
-    const initialMatched = rankClaims(opened.database, {
+    const ranked = rankClaims(opened.database, {
       task: options.task,
       changedFiles: uniqueChangedFiles,
       limit: limits.matched,
       allowFallback: Boolean(options.task || uniqueChangedFiles.length > 0)
     });
+    const initialMatched = ranked.claims;
+    // Baseline claims did not match the task, so they must not pull in recipes as if they had.
     const recipeMatches = searchRecipeMatches(opened.database, {
       query: options.task,
       changedFiles: uniqueChangedFiles,
-      claimIds: initialMatched.map((claim) => claim.id),
+      claimIds: ranked.fallback ? [] : initialMatched.map((claim) => claim.id),
       recipeIds: explicitRecipeIds,
       includeInactive: explicitRecipeIds.length > 0,
       limit: recipeLimit
     });
-    const matched = expandExplicitClaims(
-      opened.database,
-      expandRecipeRequiredClaims(opened.database, initialMatched, recipeMatches, limits.matched),
-      planContext?.stage.claimRefs ?? []
-    );
-    const criticalRules = criticalRulesForClaims(opened.database, matched).slice(0, limits.matched);
-    const related = relatedClaims(opened.database, matched, depth, includeInferred).slice(0, limits.related);
+    // A claim a matched recipe or the plan stage asks for is part of the task even when
+    // it is also a baseline claim. Only the rest of the baseline is treated as baseline.
+    const requestedIds = new Set([
+      ...recipeMatches.flatMap((match) => match.recipe.requiredClaims),
+      ...(planContext?.stage.claimRefs ?? [])
+    ]);
+    const fallbackIds = new Set(ranked.fallback ? initialMatched.map((claim) => claim.id).filter((id) => !requestedIds.has(id)) : []);
+    // Baseline claims fill only the slots required claims leave free.
+    const withRequired = ranked.fallback
+      ? uniqueClaims([...expandRecipeRequiredClaims(opened.database, [], recipeMatches, limits.matched), ...initialMatched]).slice(0, limits.matched)
+      : expandRecipeRequiredClaims(opened.database, initialMatched, recipeMatches, limits.matched);
+    const matched = expandExplicitClaims(opened.database, withRequired, planContext?.stage.claimRefs ?? []);
+    // Baseline claims are shown, but they did not match the task, so they do not pull in
+    // critical rules, related claims, relevant files or verification steps.
+    const taskClaims = matched.filter((claim) => !fallbackIds.has(claim.id));
+    const criticalRules = criticalRulesForClaims(opened.database, taskClaims).slice(0, limits.matched);
+    const related = relatedClaims(opened.database, taskClaims, depth, includeInferred).slice(0, limits.related);
     const matchedRecipes = mergeRecipeMatches(
       opened.database,
       recipeMatches,
-      relatedRecipes(opened.database, matched, uniqueChangedFiles),
+      relatedRecipes(opened.database, taskClaims, uniqueChangedFiles),
       recipeLimit,
       opened.contextDefaults.include_recipe_diagnostics
     );
     const claimsById = new Map([...criticalRules, ...matched, ...related.map((item) => item.claim)].map((claim) => [claim.id, claim]));
+    const taskContextClaims = [...claimsById.values()].filter((claim) => !fallbackIds.has(claim.id) || criticalRules.some((rule) => rule.id === claim.id));
     const profileResult = opened.contextDefaults.include_profile_traits
       ? selectProfileTraits(opened.database, {
           task: options.task,
@@ -219,15 +238,16 @@ export async function buildContext(options: BuildContextOptions): Promise<AgentC
       depth,
       criticalRules,
       matchedClaims: matched,
+      baselineFallback: ranked.fallback,
       relatedClaims: related,
       planStage: planContext ? toContextPlanStage(planContext.planId, planContext.stage) : undefined,
-      relevantFiles: collectRelevantFiles([...claimsById.values()], matchedRecipes, uniqueChangedFiles),
+      relevantFiles: collectRelevantFiles(taskContextClaims, matchedRecipes, uniqueChangedFiles),
       recipes: matchedRecipes.map(toPlainContextRecipe),
       matchedRecipes,
       profileTraits: profileResult.traits.map(toContextProfileTrait),
       droppedProfileTraits: opened.contextDefaults.include_profile_diagnostics ? profileResult.droppedTraits : [],
       profileDiagnostics: opened.contextDefaults.include_profile_diagnostics ? profileResult.diagnostics : { intents: [], warnings: [] },
-      verificationSteps: collectVerificationSteps([...claimsById.values()], matchedRecipes, planContext?.stage),
+      verificationSteps: collectVerificationSteps(taskContextClaims, matchedRecipes, planContext?.stage),
       warnings
     };
   } finally {
@@ -244,6 +264,10 @@ function emptyProfileResult(): ReturnType<typeof selectProfileTraits> {
       warnings: []
     }
   };
+}
+
+function uniqueClaims(claims: ContextClaim[]): ContextClaim[] {
+  return Array.from(new Map(claims.map((claim) => [claim.id, claim])).values());
 }
 
 function expandExplicitClaims(database: SqliteDatabase, claims: ContextClaim[], claimIds: string[]): ContextClaim[] {
@@ -292,7 +316,10 @@ async function openConfiguredDatabase(cwd?: string): Promise<OpenDatabase> {
   };
 }
 
-function rankClaims(database: SqliteDatabase, options: { task?: string; changedFiles: string[]; limit: number; allowFallback?: boolean }): ContextClaim[] {
+function rankClaims(
+  database: SqliteDatabase,
+  options: { task?: string; changedFiles: string[]; limit: number; allowFallback?: boolean }
+): { claims: ContextClaim[]; fallback: boolean } {
   const scores = new Map<string, number>();
 
   if (options.task?.trim()) {
@@ -307,7 +334,9 @@ function rankClaims(database: SqliteDatabase, options: { task?: string; changedF
     }
   }
 
-  if (scores.size === 0 && options.allowFallback !== false) {
+  const fallback = scores.size === 0 && options.allowFallback !== false;
+
+  if (fallback) {
     for (const row of database.all<{ id: string }>(
       `SELECT id FROM claims WHERE status IN (${ACTIVE_STATUSES.map(() => "?").join(",")}) ORDER BY severity = 'critical' DESC, id LIMIT ?`,
       [...ACTIVE_STATUSES, options.limit]
@@ -316,15 +345,17 @@ function rankClaims(database: SqliteDatabase, options: { task?: string; changedF
     }
   }
 
-  return Array.from(scores.entries())
+  const claims = Array.from(scores.entries())
     .sort((left, right) => right[1] - left[1] || left[0].localeCompare(right[0]))
     .slice(0, options.limit)
     .map(([id]) => hydrateClaim(database, id))
     .filter((claim): claim is ContextClaim => claim !== null);
+
+  return { claims, fallback: fallback && claims.length > 0 };
 }
 
 function searchClaims(database: SqliteDatabase, task: string, limit: number): Array<{ id: string; score: number }> {
-  const query = toFtsQuery(task);
+  const query = toFtsPrefixQuery(task, "OR");
 
   if (query === '""') {
     return [];
@@ -396,46 +427,79 @@ function criticalRulesForClaims(database: SqliteDatabase, claims: ContextClaim[]
   return Array.from(critical.values());
 }
 
+const RELATION_RANK: Record<string, number> = { requires: 0, constrains: 1, conflicts_with: 2 };
+
+function relationRank(relation: RelationRow): number {
+  return RELATION_RANK[relation.relation] ?? 3;
+}
+
 function relatedClaims(database: SqliteDatabase, seeds: ContextClaim[], depth: number, includeInferred: boolean): ContextRelatedClaim[] {
   const maxDepth = Math.max(0, depth);
   const seen = new Set(seeds.map((claim) => claim.id));
-  const seenRelations = new Set<string>();
-  const queue = seeds.map((claim) => ({ id: claim.id, depth: 0 }));
+  const emitted = new Set<string>();
+  const usedRelations = new Set<string>();
   const related: ContextRelatedClaim[] = [];
+  let frontier = seeds.map((claim) => claim.id);
 
-  while (queue.length > 0) {
-    const current = queue.shift();
+  // Walk one depth at a time. Every edge found at a depth competes before any claim is
+  // emitted, so a claim is listed under its strongest relation no matter which seed
+  // reached it first. Each claim is listed at most once, and an edge between two
+  // seeds is listed once.
+  for (let level = 0; level < maxDepth && frontier.length > 0; level += 1) {
+    // Ties keep discovery order, so an edge between two seeds lists the later seed
+    // under the earlier, higher-ranked one.
+    const candidates = new Map<string, { relations: RelationRow[]; order: number }>();
 
-    if (!current || current.depth >= maxDepth) {
-      continue;
+    for (const currentId of frontier) {
+      const relationRows = database.all<RelationRow>(
+        `SELECT source_claim_id, target_claim_id, relation, reason, strength, origin
+         FROM claim_relations
+         WHERE (source_claim_id = ? OR target_claim_id = ?)
+           ${includeInferred ? "" : "AND origin != 'inferred'"}`,
+        [currentId, currentId]
+      );
+
+      for (const relation of relationRows) {
+        const relatedId = relation.source_claim_id === currentId ? relation.target_claim_id : relation.source_claim_id;
+
+        if (emitted.has(relatedId)) {
+          continue;
+        }
+
+        const candidate = candidates.get(relatedId) ?? { relations: [], order: candidates.size };
+        candidate.relations.push(relation);
+        candidates.set(relatedId, candidate);
+      }
     }
 
-    const relationRows = database.all<RelationRow>(
-      `SELECT source_claim_id, target_claim_id, relation, reason, strength, origin
-       FROM claim_relations
-       WHERE (source_claim_id = ? OR target_claim_id = ?)
-         ${includeInferred ? "" : "AND origin != 'inferred'"}
-       ORDER BY
-         CASE relation WHEN 'requires' THEN 0 WHEN 'constrains' THEN 1 WHEN 'conflicts_with' THEN 2 ELSE 3 END,
-         strength DESC`,
-      [current.id, current.id]
-    );
+    const nextFrontier: string[] = [];
+    const ordered = Array.from(candidates.entries())
+      .map(([relatedId, candidate]) => ({ relatedId, order: candidate.order, relations: candidate.relations.sort(compareRelations) }))
+      .sort((left, right) => compareRelations(left.relations[0], right.relations[0]) || left.order - right.order);
 
-    for (const relation of relationRows) {
-      const relatedId = relation.source_claim_id === current.id ? relation.target_claim_id : relation.source_claim_id;
-      const relationKey = `${relation.source_claim_id}\0${relation.target_claim_id}\0${relation.relation}\0${relation.origin}`;
+    for (const { relatedId, relations } of ordered) {
+      // Use the strongest edge not already listed for the other end of it.
+      const relation = relations.find((row) => !usedRelations.has(relationKeyOf(row)));
 
-      if (seenRelations.has(relationKey)) {
+      if (!relation) {
         continue;
       }
 
+      const relationKey = relationKeyOf(relation);
       const claim = hydrateClaim(database, relatedId);
 
       if (!claim) {
         continue;
       }
 
-      seenRelations.add(relationKey);
+      usedRelations.add(relationKey);
+      emitted.add(relatedId);
+
+      if (!seen.has(relatedId)) {
+        seen.add(relatedId);
+        nextFrontier.push(relatedId);
+      }
+
       related.push({
         relation: {
           sourceClaimId: relation.source_claim_id,
@@ -447,15 +511,20 @@ function relatedClaims(database: SqliteDatabase, seeds: ContextClaim[], depth: n
         },
         claim
       });
-
-      if (!seen.has(relatedId)) {
-        seen.add(relatedId);
-        queue.push({ id: relatedId, depth: current.depth + 1 });
-      }
     }
+
+    frontier = nextFrontier;
   }
 
   return related;
+}
+
+function relationKeyOf(relation: RelationRow): string {
+  return `${relation.source_claim_id}\0${relation.target_claim_id}\0${relation.relation}\0${relation.origin}`;
+}
+
+function compareRelations(left: RelationRow, right: RelationRow): number {
+  return relationRank(left) - relationRank(right) || right.strength - left.strength;
 }
 
 function relatedRecipes(database: SqliteDatabase, claims: ContextClaim[], changedFiles: string[]): ContextRecipe[] {
@@ -539,6 +608,7 @@ function hydrateClaim(database: SqliteDatabase, id: string): ContextClaim | null
   }
 
   const metadata = parseJson(row.metadata_json);
+  const provenance = presentClaimProvenance(metadata);
 
   return {
     id: row.id,
@@ -552,7 +622,8 @@ function hydrateClaim(database: SqliteDatabase, id: string): ContextClaim | null
     sourcePath: row.source_path,
     files: database.all("SELECT path, relation FROM claim_files WHERE claim_id = ? ORDER BY relation, path", [id]),
     tags: database.all<{ tag: string }>("SELECT tag FROM claim_tags WHERE claim_id = ? ORDER BY tag", [id]).map((item) => item.tag),
-    verification: readStringArray(metadata, "verification")
+    verification: readStringArray(metadata, "verification"),
+    ...(provenance ? { provenance } : {})
   };
 }
 
@@ -630,28 +701,30 @@ function collectRelevantFiles(claims: ContextClaim[], recipes: ContextRecipe[], 
   return Array.from(files).sort();
 }
 
+/**
+ * Plan stage and recipe verification come first because they describe the task's
+ * procedure; claim verification follows. Steps that differ only by a leading
+ * "Run " or whitespace are the same command and are listed once.
+ */
 function collectVerificationSteps(claims: ContextClaim[], recipes: ContextRecipe[], planStage?: PlanRunStageDetail): string[] {
-  const steps = new Set<string>();
+  const steps = new Map<string, string>();
+  const add = (step: string) => {
+    const key = normalizeVerificationStep(step);
 
-  for (const claim of claims) {
-    for (const step of claim.verification) {
-      steps.add(step);
+    if (key && !steps.has(key)) {
+      steps.set(key, step);
     }
-  }
+  };
 
-  for (const recipe of recipes) {
-    for (const step of recipe.verification) {
-      steps.add(step);
-    }
-  }
+  planStage?.verification.forEach(add);
+  recipes.forEach((recipe) => recipe.verification.forEach(add));
+  claims.forEach((claim) => claim.verification.forEach(add));
 
-  if (planStage) {
-    for (const step of planStage.verification) {
-      steps.add(step);
-    }
-  }
+  return Array.from(steps.values());
+}
 
-  return Array.from(steps);
+function normalizeVerificationStep(step: string): string {
+  return step.trim().replace(/^run\s+/i, "").replace(/\s+/g, " ").replace(/\.$/, "");
 }
 
 function toContextPlanStage(planId: string, stage: PlanRunStageDetail): ContextPlanStage {
@@ -732,18 +805,6 @@ function planStageWarningLines(database: SqliteDatabase, stage?: PlanRunStageDet
   return warnings;
 }
 
-function toFtsQuery(query: string): string {
-  const terms = query
-    .toLowerCase()
-    .match(/[a-z0-9_]+/g)
-    ?.map((term) => `${term.replace(/"/g, "")}*`);
-
-  if (!terms || terms.length === 0) {
-    return '""';
-  }
-
-  return terms.join(" OR ");
-}
 
 function scoreFromRank(rank: number): number {
   if (rank < 0) {

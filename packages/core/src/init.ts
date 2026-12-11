@@ -504,7 +504,7 @@ Memory artifacts:
 - \`graph/\`: relationships between claim IDs, including dependencies, constraints, conflicts, and replacements.
 - \`indexes/\`: watched files, default queries, tags, and claim globs for discoverability.
 - \`recipes/\`: repeatable implementation, debugging, release, or review workflows.
-- \`plans/\`: reusable multi-stage workflow templates; local plan runs stay under \`.agent-memory/plans/\`.
+- \`plans/\`: deprecated multi-stage workflow templates; capture reusable workflows as recipes instead.
 - \`profiles/\`: small profile traits that shape retrieval, output, verification, risk lens, or scope.
 - \`waivers/\`: reviewed exceptions for memory coverage checks.
 
@@ -540,7 +540,7 @@ Choose the narrowest suitable artifact:
 - Claim: one durable fact, rule, constraint, decision, risk, or lifecycle invariant.
 - Recipe: a repeatable agent procedure with repository-specific steps, ordering, safeguards, or verification.
 - Index: discoverability, file ownership, watched paths, routes, jobs, models, or search terms.
-- Local plan run: one-off task execution state; do not commit it.
+- Your own task plan: one-off execution state; do not store it in repository memory.
 - Waiver: a reviewed, time-boxed exception where watched-file coverage intentionally does not require a memory update.
 - No durable memory: formatting-only work, routine refactors, temporary debugging observations, generic best practices, or facts obvious from one local definition.
 
@@ -560,18 +560,17 @@ Do not attach claims to denied paths indirectly through \`related_files\`. If a 
 
 After non-trivial work:
 
-1. Update memory in the same change when durable repository knowledge changed.
+1. Update memory in the same change when durable repository knowledge changed. Check in order: decisions the user made or explained (record a \`decision\` claim with rationale and alternatives), repeatable procedures you followed (create or update a recipe), non-obvious constraints or risks you discovered (record a claim), and memory that turned out stale (update or deprecate it). A code change by itself is not a reason to write memory.
 2. Use \`${commandPrefix} templates list\`, \`${commandPrefix} new claim\`, or \`${commandPrefix} new recipe\` instead of inventing artifact formats.
 3. Run \`${commandPrefix} validate\` and \`${commandPrefix} sync\` before finishing changes that touch memory.
 4. Run \`${commandPrefix} audit --git-diff\` before finishing when canonical memory files changed.
 
 Update targets:
 
-- Claims for changed behavior, interfaces, system boundaries, auth rules, dependencies, risks, or decisions.
+- Claims for decisions and their rationale, non-obvious constraints, risks, invariants, system boundaries, and auth rules; update existing claims the change made stale. Do not add claims that restate what one file does.
 - Graphs for changed triggers, handoffs, constraints, replacements, conflicts, or causal links.
 - Indexes for changed route/job/model discoverability, watched files, default queries, or tags.
 - Recipes for new or changed repeatable workflows.
-- Plan templates for reusable multi-stage workflows; finish or prune local plan runs instead of committing them.
 - Profile traits for reusable retrieval/output/verification/risk/scope guidance.
 - Waivers for intentional coverage exceptions with a reason and expiration.
 <!-- agent-memory:end -->`;

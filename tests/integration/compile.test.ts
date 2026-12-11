@@ -243,7 +243,8 @@ stages:
     const databasePath = path.join(cwd, ".agent-memory/memory.sqlite");
     await dispatch(["compile"], { cwd });
     const firstCounts = readCounts(databasePath);
-    fs.unlinkSync(path.join(cwd, "src/auth.js"));
+    const claimPath = path.join(cwd, "docs/agent-memory/claims/auth/student_oauth_uid_is_tenant_scoped.md");
+    fs.writeFileSync(claimPath, fs.readFileSync(claimPath, "utf8").replace("type: fact", "type: not_a_type"));
 
     const exitCode = await runCli(
       ["compile"],
@@ -257,6 +258,133 @@ stages:
     expect(exitCode).toBe(4);
     expect(fs.existsSync(databasePath)).toBe(true);
     expect(readCounts(databasePath)).toEqual(firstCounts);
+  });
+
+  test("compiles with warnings when claims reference files that no longer exist", async () => {
+    const cwd = copyFixture(mockApp);
+    fs.renameSync(path.join(cwd, "src/tenant.js"), path.join(cwd, "src/tenancy.js"));
+
+    const compiled = await dispatch(["compile"], { cwd });
+    expect(compiled.exitCode).toBe(0);
+    expect(compiled.stdout).toContain("Agent Memory compiled.");
+    expect(compiled.stdout).toContain("Warnings: 2 referenced files no longer exist.");
+    expect(compiled.stdout).toContain("Referenced source file does not exist: src/tenant.js");
+    expect(JSON.parse((await dispatch(["compile", "--json"], { cwd })).stdout).warnings).toHaveLength(2);
+
+    // validate stays strict so the drift gets fixed.
+    expect((await dispatch(["validate"], { cwd })).exitCode).toBe(2);
+
+    const doctor = await dispatch(["doctor"], { cwd });
+    expect(doctor.stdout).toContain("[WARN] source_files: 2 claims reference 1 files that no longer exist: src/tenant.js.");
+
+    const v1 = await dispatch(["context", "--task", "student oauth", "--format-version", "1", "--json"], { cwd });
+    expect(JSON.parse(v1.stdout).matchedClaims.length).toBeGreaterThan(0);
+
+    const v2 = JSON.parse((await dispatch(["context", "--task", "student oauth", "--format-version", "2", "--json"], { cwd })).stdout);
+    expect(v2.error).toBeUndefined();
+    expect(v2.warnings).toContain("SOURCE_FILES_MISSING");
+    const freshness = Object.fromEntries(v2.claims.map((claim: { id: string; cacheFreshness: string }) => [claim.id, claim.cacheFreshness]));
+    expect(freshness["tenancy.current_tenant.required_for_student_auth"]).toBe("source_missing");
+
+    const sync = await dispatch(["sync"], { cwd });
+    expect(sync.stdout).toContain("Missing referenced files (2)");
+    expect(sync.stdout).toContain("- claims/tenancy/current_tenant_required_for_student_auth.md: Referenced source file does not exist: src/tenant.js");
+    expect(sync.stdout).toContain("- source_files: 2 claims reference 1 files that no longer exist: src/tenant.js.");
+  });
+
+  test("deprecating the claims that reference a removed file clears the drift", async () => {
+    const cwd = copyFixture(mockApp);
+    fs.rmSync(path.join(cwd, "src/tenant.js"));
+    for (const claimFile of ["tenancy/current_tenant_required_for_student_auth.md", "auth/student_oauth_uid_is_tenant_scoped.md"]) {
+      const file = path.join(cwd, "docs/agent-memory/claims", claimFile);
+      fs.writeFileSync(file, fs.readFileSync(file, "utf8").replace(/^status: current$/m, "status: deprecated"));
+    }
+    // The recipe that requires them is retired with them.
+    const recipe = path.join(cwd, "docs/agent-memory/recipes/auth/modify_student_oauth.yaml");
+    fs.writeFileSync(recipe, fs.readFileSync(recipe, "utf8").replace(/^status: current$/m, "status: deprecated"));
+
+    expect((await dispatch(["validate"], { cwd })).exitCode).toBe(0);
+    const compiled = await dispatch(["compile"], { cwd });
+    expect(compiled.exitCode).toBe(0);
+    expect(compiled.stdout).not.toContain("Warnings:");
+    expect((await dispatch(["doctor"], { cwd })).stdout).toContain("[OK] source_files");
+
+    const v2 = JSON.parse((await dispatch(["show", "tenancy.current_tenant.required_for_student_auth", "--format-version", "2", "--json"], { cwd })).stdout);
+    expect(v2.error).toBeUndefined();
+    expect(v2.warnings ?? []).not.toContain("SOURCE_FILES_MISSING");
+  });
+
+  test("v2 reads refuse a source symlink retargeted to a path claim_sources denies", async () => {
+    const cwd = copyFixture(mockApp);
+    const configPath = path.join(cwd, "agent-memory.config.yaml");
+    fs.writeFileSync(configPath, `${fs.readFileSync(configPath, "utf8")}\nclaim_sources:\n  allow: []\n  deny:\n    - secrets/**\n`);
+    fs.mkdirSync(path.join(cwd, "secrets"));
+    fs.writeFileSync(path.join(cwd, "secrets/key.js"), "secret\n");
+    fs.renameSync(path.join(cwd, "src/tenant.js"), path.join(cwd, "src/tenant_impl.js"));
+    fs.symlinkSync("tenant_impl.js", path.join(cwd, "src/tenant.js"));
+    expect((await dispatch(["compile"], { cwd })).exitCode).toBe(0);
+    expect(JSON.parse((await dispatch(["context", "--task", "student oauth", "--format-version", "2", "--json"], { cwd })).stdout).error).toBeUndefined();
+
+    fs.rmSync(path.join(cwd, "src/tenant.js"));
+    fs.symlinkSync("../secrets/key.js", path.join(cwd, "src/tenant.js"));
+    const v2 = JSON.parse((await dispatch(["context", "--task", "student oauth", "--format-version", "2", "--json"], { cwd })).stdout);
+    expect(v2.error?.code).toBe("VALIDATION_FAILED");
+  });
+
+  test("a retired claim whose file now leaves the repository does not block v2 reads", async () => {
+    const cwd = copyFixture(mockApp);
+    for (const claimFile of ["tenancy/current_tenant_required_for_student_auth.md", "auth/student_oauth_uid_is_tenant_scoped.md"]) {
+      const file = path.join(cwd, "docs/agent-memory/claims", claimFile);
+      fs.writeFileSync(file, fs.readFileSync(file, "utf8").replace(/^status: current$/m, "status: deprecated"));
+    }
+    const recipe = path.join(cwd, "docs/agent-memory/recipes/auth/modify_student_oauth.yaml");
+    fs.writeFileSync(recipe, fs.readFileSync(recipe, "utf8").replace(/^status: current$/m, "status: deprecated"));
+    expect((await dispatch(["compile"], { cwd })).exitCode).toBe(0);
+
+    const outside = fs.mkdtempSync(path.join(os.tmpdir(), "agent-memory-outside-"));
+    fs.writeFileSync(path.join(outside, "secret.js"), "secret\n");
+    fs.rmSync(path.join(cwd, "src/tenant.js"));
+    fs.symlinkSync(path.join(outside, "secret.js"), path.join(cwd, "src/tenant.js"));
+
+    const v2 = JSON.parse((await dispatch(["show", "tenancy.current_tenant.required_for_student_auth", "--format-version", "2", "--json"], { cwd })).stdout);
+    expect(v2.error).toBeUndefined();
+  });
+
+  test("v2 reads refuse a source file swapped for a symlink that leaves the repository", async () => {
+    const cwd = copyFixture(mockApp);
+    expect((await dispatch(["compile"], { cwd })).exitCode).toBe(0);
+    const outside = fs.mkdtempSync(path.join(os.tmpdir(), "agent-memory-outside-"));
+    fs.writeFileSync(path.join(outside, "secret.js"), "secret\n");
+    fs.rmSync(path.join(cwd, "src/tenant.js"));
+    fs.symlinkSync(path.join(outside, "secret.js"), path.join(cwd, "src/tenant.js"));
+
+    const v2 = JSON.parse((await dispatch(["context", "--task", "student oauth", "--format-version", "2", "--json"], { cwd })).stdout);
+    expect(v2.error?.code).toBe("VALIDATION_FAILED");
+    expect((await dispatch(["doctor"], { cwd })).stdout).toContain("files that resolve outside the repository: src/tenant.js");
+  });
+
+  test("indexes per-claim and reverse lookups", async () => {
+    const cwd = copyFixture(mockApp);
+    await dispatch(["compile"], { cwd });
+    const database = new Database(path.join(cwd, ".agent-memory/memory.sqlite"), { readonly: true });
+
+    try {
+      const indexes = database.query<{ name: string }, []>("SELECT name FROM sqlite_master WHERE type = 'index' AND name NOT LIKE 'sqlite_%' ORDER BY name").all().map((row) => row.name);
+      expect(indexes).toEqual(expect.arrayContaining([
+        "claim_files_claim",
+        "claim_files_path",
+        "claim_relations_target",
+        "claim_routes_claim",
+        "claim_symbols_claim",
+        "claim_tags_claim",
+        "recipe_claims_claim",
+        "recipe_claims_recipe"
+      ]));
+      const plan = database.query<{ detail: string }, [string]>("EXPLAIN QUERY PLAN SELECT path FROM claim_files WHERE claim_id = ?").all("x");
+      expect(plan.map((row) => row.detail).join(" ")).toContain("claim_files_claim");
+    } finally {
+      database.close();
+    }
   });
 
   test("cleans temporary databases when replacement fails", async () => {

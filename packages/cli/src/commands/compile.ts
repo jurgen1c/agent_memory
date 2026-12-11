@@ -99,5 +99,13 @@ function renderCompileResult(result: CompileResult, verbose: boolean): string {
     lines.push("", `Repo root: ${result.repoRoot}`, `Memory root: ${result.memoryRoot}`);
   }
 
+  if (result.warnings.length > 0) {
+    lines.push(
+      "",
+      `Warnings: ${result.warnings.length} referenced files no longer exist. Compiled anyway; validate still fails until the claims are updated or deprecated.`,
+      ...result.warnings.map((warning) => `- ${warning}`)
+    );
+  }
+
   return lines.join("\n");
 }

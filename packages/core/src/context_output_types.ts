@@ -1,3 +1,5 @@
+import type { ClaimProvenance } from "./claim_provenance";
+
 /** Version 2 is an opt-in output API; the v1 context types remain unchanged. */
 export type ContextOutputBudget = "small" | "medium" | "full";
 export type ContextFacet = "category" | "tag" | "system" | "status";
@@ -29,8 +31,11 @@ export interface ContextOutputClaim {
   sections: ContextOutputSection[];
   body?: string;
   bodySha256?: string;
-  cacheFreshness?: "current";
+  /** source_missing: a referenced source or related file no longer exists; the claim may be stale. */
+  cacheFreshness?: "current" | "source_missing";
   metadata?: Record<string, ContextOutputData>;
+  /** Who decided, when, when to revisit, and the evidence; present only when recorded. */
+  provenance?: ClaimProvenance;
   associations?: { files: string[]; symbols: string[]; routes: string[]; relatedFiles?: string[] };
 }
 export type ContextOutputData = null | boolean | number | string | ContextOutputData[] | { [key: string]: ContextOutputData };

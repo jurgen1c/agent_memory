@@ -39,7 +39,7 @@ export function verifyAdoption(binary, temporaryRoot, globalHome) {
     assert.deepEqual(migration.adoption.defaultFormatVersion, { before: 1, after: 2 });
     assert.deepEqual(snapshot(cwd), beforeFiles); assert.deepEqual(snapshot(globalHome), globalBefore);
     assert.equal(plan.adoption.mode, mode); assert.equal(plan.adoption.claims.length, 1);
-    assert.deepEqual(plan.adoption.claims[0].signals.map(signal => signal.code).sort(), ["GENERIC_SUMMARY", "ID_ONLY_TAGS", "UNCATEGORIZED", "VERIFICATION_METADATA_MISSING"].sort());
+    assert.deepEqual(plan.adoption.claims[0].signals.map(signal => signal.code).sort(), ["GENERIC_SUMMARY", "ID_ONLY_TAGS", "RATIONALE_MISSING", "SINGLE_SOURCE_FACT", "UNCATEGORIZED", "VERIFICATION_METADATA_MISSING"].sort());
     cli(["upgrade", "--adopt-retrieval", "--format-version", "2", "--default-format-version", "2", "--write"]);
     assert.equal(fs.readFileSync(path.join(cwd, canonical), "utf8"), legacy);
     assert.deepEqual(snapshot(globalHome), globalBefore);
@@ -65,7 +65,7 @@ export function verifyAdoption(binary, temporaryRoot, globalHome) {
     for (const output of [afterCategory, afterTask, afterFile]) { assert.equal(output.claims[0].id, "smoke.retry"); assert.equal(output.completeness, "complete"); assert(output.commands.every(command => command.state === "suggested_not_run")); }
     assert.equal(afterFile.claims[0].evidence.tier, 1);
     const afterPlan = json(["upgrade", "--adopt-retrieval", "--format-version", "2"]);
-    assert.deepEqual(afterPlan.adoption.claims[0].signals.map(signal => signal.code), ["VERIFICATION_METADATA_MISSING"]);
+    assert.deepEqual(afterPlan.adoption.claims[0].signals.map(signal => signal.code), ["VERIFICATION_METADATA_MISSING", "RATIONALE_MISSING", "SINGLE_SOURCE_FACT"]);
     assert.equal(afterPlan.adoption.claims[0].verificationCheck, "not_run");
     // Rollback is a reviewed consumer diff plus selected-cache recompilation.
     write(canonical, legacy); cli(["validate"]); cli(["compile"]);

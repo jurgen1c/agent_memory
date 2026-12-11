@@ -7,9 +7,9 @@ import { AgentMemoryError } from "./errors";
 import { discoverCanonicalMemoryFiles, discoverFiles, pathMatchesPattern, toPosix } from "./files";
 import { deriveRepositoryIdentity } from "./memory_key";
 import { readMemoryClaim } from "./memory";
-import { claimQualitySignals, type ClaimQualitySignal } from "./quality_signals";
+import { repositoryQualitySignals, type ClaimQualitySignal } from "./quality_signals";
 import { findRepoRoot } from "./repo";
-import { codexSkillReferenceFiles, isGeneratedAgentSkillFile, isGeneratedSkillReferenceFile, retrievalAdoptionReference } from "./skills";
+import { codexSkillReferenceFiles, isGeneratedAgentSkillFile, isGeneratedSkillReferenceFile, retrievalAdoptionReference, sameGeneratedContent } from "./skills";
 import { prepareUpgrade, type PlannedUpgradeWrite, type UpgradeResult } from "./upgrade";
 import { validateRepository } from "./validator";
 import { PACKAGE_VERSION } from "./version";
@@ -88,7 +88,7 @@ function prepare(options: RetrievalAdoptionOptions): Prepared {
       const content = retrievalAdoptionReference();
       if ((customSkill || (existing !== null && !isGeneratedSkillReferenceFile(existing))) && !options.force) {
         prepared.result.actions.push({ path: relative, status: "skipped", detail: "custom content requires --force; use packaged docs/features/category-retrieval/adoption.md" });
-      } else if (existing === content) prepared.result.actions.push({ path: relative, status: "skipped", detail: "already current" });
+      } else if (sameGeneratedContent(existing, content)) prepared.result.actions.push({ path: relative, status: "skipped", detail: "already current" });
       else { prepared.writes.push({ path: target, content }); prepared.result.actions.push({ path: relative, status: existing === null ? "created" : "updated", detail: "managed adoption guidance" }); }
     }
     for (const action of prepared.result.actions) if (!action.detail?.includes("skill disabled in config")) support.add(action.path);
@@ -106,10 +106,11 @@ function prepare(options: RetrievalAdoptionOptions): Prepared {
       if (fs.existsSync(write.path)) fs.accessSync(write.path, fs.constants.W_OK);
     }
     const supportFingerprint = hash([...support].sort().map(file => [toPosix(file), fileFingerprint(safePath(repo.root, file))]));
-    const claims: AdoptionClaim[] = discoverFiles(memoryRoot, loaded.config.claims).map((file): AdoptionClaim => {
-      const claim = readMemoryClaim(memoryRoot, file);
-      const sourcePath = toPosix(path.relative(repo.root, file));
-      const signals: AdoptionClaim["signals"] = claimQualitySignals({ ...claim, sourcePath });
+    const claimFiles = discoverFiles(memoryRoot, loaded.config.claims).map((file) => ({ file, claim: { ...readMemoryClaim(memoryRoot, file), sourcePath: toPosix(path.relative(repo.root, file)) } }));
+    const qualitySignals = repositoryQualitySignals(claimFiles.map(({ claim }) => claim));
+    const claims: AdoptionClaim[] = claimFiles.map(({ file, claim }, index): AdoptionClaim => {
+      const sourcePath = claim.sourcePath;
+      const signals: AdoptionClaim["signals"] = [...qualitySignals[index]];
       if (!claim.tags.some(tag => tag.startsWith("concern:"))) signals.push({ code: "UNCATEGORIZED", claimId: claim.id, path: sourcePath, field: "tags", text: claim.tags, severity: "advisory" });
       return { id: claim.id, path: sourcePath, fingerprint: hash(fs.readFileSync(file)), verificationMetadata: claim.raw.last_verified_commit == null ? "missing" : "present", verificationCheck: "not_run", signals,
         suggestedActions: signals.length ? ["Inspect the complete canonical body and eligible source within authorized scope.", "Propose and review specific metadata or required-edge diffs; never infer a verification commit from retrieval."] : [] };

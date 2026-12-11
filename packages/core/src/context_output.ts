@@ -185,6 +185,7 @@ export function packContextOutput(request: ContextOutputRequest, candidates: Con
       ...(missingIds.size ? ["REQUIRED_CONTEXT_MISSING"] : []),
       ...(inactiveIds.size ? ["REQUIRED_CONTEXT_INACTIVE"] : []),
       ...(requiredOmitted ? ["REQUIRED_CONTEXT_OMITTED"] : []),
+      ...(allClaims.some((claim) => retained.has(claim.id) && claim.cacheFreshness === "source_missing") ? ["SOURCE_FILES_MISSING"] : []),
       ...(Object.values(model.budget.omitted).some((value) => value > 0) ? ["OUTPUT_TRUNCATED"] : [])
     ];
   };

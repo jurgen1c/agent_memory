@@ -1,5 +1,6 @@
 export * from "./agent_commands";
 export * from "./audit";
+export * from "./claim_provenance";
 export * from "./claim_sources";
 export * from "./config";
 export * from "./compiler";
@@ -9,6 +10,7 @@ export * from "./database";
 export * from "./doctor";
 export * from "./errors";
 export * from "./files";
+export * from "./fts_query";
 export * from "./git";
 export * from "./global_migration";
 export * from "./hooks";

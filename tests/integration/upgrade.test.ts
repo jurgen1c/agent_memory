@@ -81,11 +81,67 @@ describe("upgrade command", () => {
     expect(memoryWorthinessReference).toContain("Coverage Is Not Evidence of Worth");
     expect(contextualReference).toContain("<!-- agent-memory:generated-reference repo-memory/contextual-workflows.md -->");
     expect(contextualReference).toContain("Selected Profile Traits");
-    expect(plansReference).toContain("plans finish");
+    expect(plansReference).toContain("# Plans (Deprecated)");
+    expect(plansReference).toContain("create a recipe with ordered steps");
     expect(profilesReference).toContain("profiles match");
     expect(coverageReference).toContain("## Stale Review");
     expect(coverageReference).toContain("All Git subprocesses are bounded");
     expect(delegationReference).toContain("Subagent prompt contract");
+  });
+
+  test("refreshes an installed migration skill and never installs a missing one", async () => {
+    const repoRoot = makeRepo(oldConfig());
+    const migrationDir = path.join(repoRoot, ".codex/skills/repo-memory-migration");
+    fs.mkdirSync(path.join(migrationDir, "references"), { recursive: true });
+    fs.writeFileSync(path.join(migrationDir, "SKILL.md"), oldGeneratedSkill().replace("repo-memory -->", "repo-memory-migration -->"));
+    fs.writeFileSync(path.join(migrationDir, "references/reviewing-drafts.md"), "<!-- agent-memory:generated-reference repo-memory-migration/reviewing-drafts.md -->\nold\n");
+
+    const dryRun = await dispatch(["upgrade"], { cwd: repoRoot });
+    expect(dryRun.stdout).toContain("would_update  .codex/skills/repo-memory-migration/SKILL.md (refresh migration skill)");
+    expect(dryRun.stdout).toContain("would_update  .codex/skills/repo-memory-migration/references/reviewing-drafts.md");
+
+    await dispatch(["upgrade", "--write"], { cwd: repoRoot });
+    expect(fs.readFileSync(path.join(migrationDir, "SKILL.md"), "utf8")).toContain("# Repo Memory Migration Skill");
+    expect(fs.readFileSync(path.join(migrationDir, "references/reviewing-drafts.md"), "utf8")).not.toContain("\nold\n");
+    expect(fs.existsSync(path.join(migrationDir, "references/system-maps.md"))).toBe(true);
+    expect((await dispatch(["upgrade"], { cwd: repoRoot })).stdout).not.toContain("would_");
+
+    fs.writeFileSync(path.join(migrationDir, "SKILL.md"), "# Handwritten migration notes\n");
+    const custom = await dispatch(["upgrade", "--write"], { cwd: repoRoot });
+    expect(custom.stdout).toContain("repo-memory-migration/SKILL.md (custom content requires --force)");
+    expect(fs.readFileSync(path.join(migrationDir, "SKILL.md"), "utf8")).toBe("# Handwritten migration notes\n");
+
+    const withoutMigration = makeRepo(oldConfig());
+    const fresh = await dispatch(["upgrade", "--write"], { cwd: withoutMigration });
+    expect(fresh.stdout).not.toContain("repo-memory-migration");
+    expect(fs.existsSync(path.join(withoutMigration, ".codex/skills/repo-memory-migration"))).toBe(false);
+  });
+
+  test("refreshes a generic migration skill at its install location", async () => {
+    const repoRoot = fs.mkdtempSync(path.join(os.tmpdir(), "agent-memory-generic-migration-"));
+    expect((await dispatch(["init", "--yes", "--agent", "generic"], { cwd: repoRoot })).exitCode).toBe(0);
+    expect((await dispatch(["install-skill", "--agent", "generic", "--kind", "migration"], { cwd: repoRoot })).exitCode).toBe(0);
+    const migrationPath = path.join(repoRoot, "docs/agent-memory/skills/repo-memory-migration/SKILL.md");
+    const current = fs.readFileSync(migrationPath, "utf8");
+    fs.writeFileSync(migrationPath, oldGeneratedSkill().replace("repo-memory -->", "repo-memory-migration -->"));
+
+    const result = await dispatch(["upgrade", "--write"], { cwd: repoRoot });
+    expect(result.stdout).toContain("docs/agent-memory/skills/repo-memory-migration/SKILL.md (refreshed migration skill)");
+    expect(fs.readFileSync(migrationPath, "utf8")).toBe(current);
+  });
+
+  test("does not follow a migration skill directory that is a symlink out of the repository", async () => {
+    const repoRoot = makeRepo(oldConfig());
+    const outside = fs.mkdtempSync(path.join(os.tmpdir(), "agent-memory-outside-"));
+    const planted = oldGeneratedSkill().replace("repo-memory -->", "repo-memory-migration -->");
+    fs.writeFileSync(path.join(outside, "SKILL.md"), planted);
+    fs.mkdirSync(path.join(repoRoot, ".codex/skills"), { recursive: true });
+    fs.symlinkSync(outside, path.join(repoRoot, ".codex/skills/repo-memory-migration"));
+
+    const result = await dispatch(["upgrade", "--write"], { cwd: repoRoot });
+    expect(result.stdout).toContain("Migration skill beside .codex/skills/repo-memory/SKILL.md escapes the repository root");
+    expect(fs.readFileSync(path.join(outside, "SKILL.md"), "utf8")).toBe(planted);
+    expect(fs.existsSync(path.join(outside, "references"))).toBe(false);
   });
 
   test("preserves wrapper-less global CLI-first mode", async () => {
@@ -192,7 +248,7 @@ agent_instructions:
 
     const result = await dispatch(["upgrade", "--write"], { cwd: repoRoot });
     expect(result.exitCode).toBe(0);
-    expect(result.stdout).toContain("does not look generated");
+    expect(result.stdout).toContain("has local edits or was not generated by agent-memory");
     expect(fs.readFileSync(customReferencePath, "utf8")).toBe("# Custom plans reference\n");
 
     const forced = await dispatch(["upgrade", "--write", "--force"], { cwd: repoRoot });
@@ -536,7 +592,7 @@ validation:
     const result = await dispatch(["upgrade", "--write"], { cwd: repoRoot });
 
     expect(result.exitCode).toBe(0);
-    expect(result.stdout).toContain("does not look generated");
+    expect(result.stdout).toContain("has local edits or was not generated by agent-memory");
     expect(fs.readFileSync(skillPath, "utf8")).toContain("Do not replace me.");
 
     const forced = await dispatch(["upgrade", "--write", "--force"], { cwd: repoRoot });
@@ -562,7 +618,7 @@ This repository uses \`agent-memory\`, but this file is hand-maintained.
     const result = await dispatch(["upgrade", "--write"], { cwd: repoRoot });
 
     expect(result.exitCode).toBe(0);
-    expect(result.stdout).toContain("does not look generated");
+    expect(result.stdout).toContain("has local edits or was not generated by agent-memory");
     expect(fs.readFileSync(skillPath, "utf8")).toBe(customSkill);
   });
 
@@ -579,7 +635,7 @@ This repository uses \`agent-memory\`, but this file is hand-maintained.
     const result = await dispatch(["upgrade", "--write"], { cwd: repoRoot });
 
     expect(result.exitCode).toBe(0);
-    expect(result.stdout).toContain("Skill reference .codex/skills/repo-memory/references/recipes.md does not look generated");
+    expect(result.stdout).toContain("Skill reference .codex/skills/repo-memory/references/recipes.md has local edits or was not generated by agent-memory");
     expect(fs.readFileSync(generatedReferencePath, "utf8")).toContain("# Claims");
     expect(fs.readFileSync(customReferencePath, "utf8")).toBe("# Custom Recipes\n");
 

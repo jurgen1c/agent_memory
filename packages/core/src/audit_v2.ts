@@ -10,7 +10,7 @@ import { boundedGitDiagnostic, isFullGitObjectId } from "./git";
 import { createGitCommitVerifier, type GitVerificationDiagnostic, type VerificationCheckState } from "./git_verification";
 import { canonicalMemoryFileInventory, configuredPathRelativeToRepo, discoverFiles, resolveConfiguredPath } from "./files";
 import { readMemoryClaim, type MemoryClaim } from "./memory";
-import { claimQualitySignals, type ClaimQualitySignal } from "./quality_signals";
+import { repositoryQualitySignals, type ClaimQualitySignal } from "./quality_signals";
 import { canonicalRepositoryRoot } from "./registry";
 import { openSqliteDatabase } from "./sqlite";
 import { validateRepository } from "./validator";
@@ -99,7 +99,8 @@ export async function auditMemoryV2(options: AuditOptions = {}): Promise<AuditRe
     }
     const verify = createGitCommitVerifier(repoRoot, { gitBinary: options.gitBinary, timeoutMs: options.gitTimeoutMs });
     const checks = new Map<string, GitVerificationDiagnostic>();
-    result.claims = claims.map((claim): AuditClaimHealth => {
+    const qualitySignals = repositoryQualitySignals(claims);
+    result.claims = claims.map((claim, index): AuditClaimHealth => {
       const rawReference = claim.raw.last_verified_commit;
       const reference = typeof rawReference === "string" ? rawReference.trim() : rawReference;
       const missing = reference == null;
@@ -112,7 +113,7 @@ export async function auditMemoryV2(options: AuditOptions = {}): Promise<AuditRe
       }
       return { id: claim.id, path: claim.sourcePath,
         verificationMetadata: missing ? "missing" : valid && check?.code !== "VERIFICATION_METADATA_MALFORMED" ? "present" : "malformed",
-        verificationCheck: check?.state ?? "not_run", diagnostic: check, qualitySignals: claimQualitySignals(claim) };
+        verificationCheck: check?.state ?? "not_run", diagnostic: check, qualitySignals: qualitySignals[index] };
     }).sort((a, b) => a.id.localeCompare(b.id));
     {
       const audit = result.structure.state === "valid" ? auditMemory(options) : {

@@ -5,6 +5,7 @@ import { resolvePlanStageContext } from "./plans";
 import { validateRetrievalFilters } from "./retrieval_filters";
 import { normalizeChangedFiles, readGitDiffFiles } from "./changes";
 import { evaluateClaimSourcePath } from "./claim_sources";
+import { presentClaimProvenance } from "./claim_provenance";
 import { contextClaimOutsideFilters, normalizeContextOutputFilters, packContextOutput } from "./context_output";
 import { contextOutputError, resolveContextOutputCap } from "./context_output_serialization";
 import type { ContextOutputCandidates, ContextOutputClaim, ContextOutputFilters, ContextOutputRequest, ContextOutputResult, ContextOutputRoot } from "./context_output_types";
@@ -89,6 +90,9 @@ export async function showClaimV2(options: ShowClaimV2Options): Promise<ContextO
 
 function payload(claim: CachedClaim, complete: boolean): ContextOutputClaim {
   const { memoryPath: _memoryPath, relatedFiles, verification: _verification, ...output } = claim;
+  // Decision provenance lives in metadata, so it is lifted out before metadata is dropped.
+  const provenance = claim.metadata ? presentClaimProvenance(claim.metadata) : undefined;
+  if (provenance) output.provenance = provenance;
   // Retrieval carries complete excerpts; show additionally carries the unabridged document and metadata.
   if (!complete) { delete output.body; delete output.metadata; }
   output.associations = { ...output.associations!, relatedFiles };
