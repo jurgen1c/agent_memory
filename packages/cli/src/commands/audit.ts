@@ -232,7 +232,7 @@ function renderQualityReport(report: QualityReport, limit: number): string {
   const lines = [
     "Agent Memory quality report",
     "",
-    `Claims: ${report.claimCount} (${report.activeClaimCount} not deprecated)`,
+    `Claims: ${report.claimCount} (${report.activeClaimCount} active)`,
     `Claim types: ${types || "none"}`,
     `Recipes: ${report.recipeCount}`,
     `Plan templates: ${report.planTemplateCount}`,

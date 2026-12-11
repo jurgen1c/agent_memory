@@ -86,6 +86,30 @@ describe("context command", () => {
     expect(matched.matchedRecipes.map((recipe: { id: string }) => recipe.id)).toContain("recipe.auth.modify_student_oauth");
   });
 
+  test("claims a selected recipe requires are task context, not baseline, and are not crowded out", async () => {
+    const cwd = copyFixture(mockApp);
+    for (const index of [1, 2, 3]) {
+      writeFactClaim(path.join(cwd, `docs/agent-memory/claims/aaa/filler_${index}.md`), {
+        id: `aaa.filler.claim_${index}`,
+        title: `Filler claim ${index}`,
+        claim: `Filler baseline claim number ${index} sorts ahead of the recipe claims.`
+      });
+    }
+    expect((await dispatch(["compile"], { cwd })).exitCode).toBe(0);
+
+    const json = JSON.parse(
+      (await dispatch(["context", "--task", "zzqx unrelated topic", "--recipe", "recipe.auth.modify_student_oauth", "--budget", "small", "--format-version", "1", "--json"], { cwd })).stdout
+    );
+    const matchedIds = json.matchedClaims.map((claim: { id: string }) => claim.id);
+
+    expect(json.baselineFallback).toBe(true);
+    expect(matchedIds).toEqual(expect.arrayContaining(["auth.student_oauth.uid_is_tenant_scoped", "tenancy.current_tenant.required_for_student_auth"]));
+    expect(matchedIds).toHaveLength(3);
+    // The required claims keep their related claims and files.
+    expect(json.relatedClaims.length).toBeGreaterThan(0);
+    expect(json.relevantFiles).toEqual(expect.arrayContaining(["src/auth.js"]));
+  });
+
   test("lists each related claim once when several matched claims reach it", async () => {
     const cwd = copyFixture(mockApp);
     const claimsDir = path.join(cwd, "docs/agent-memory/claims");

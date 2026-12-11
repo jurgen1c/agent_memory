@@ -314,6 +314,42 @@ stages:
     expect(v2.warnings ?? []).not.toContain("SOURCE_FILES_MISSING");
   });
 
+  test("v2 reads refuse a source symlink retargeted to a path claim_sources denies", async () => {
+    const cwd = copyFixture(mockApp);
+    const configPath = path.join(cwd, "agent-memory.config.yaml");
+    fs.writeFileSync(configPath, `${fs.readFileSync(configPath, "utf8")}\nclaim_sources:\n  allow: []\n  deny:\n    - secrets/**\n`);
+    fs.mkdirSync(path.join(cwd, "secrets"));
+    fs.writeFileSync(path.join(cwd, "secrets/key.js"), "secret\n");
+    fs.renameSync(path.join(cwd, "src/tenant.js"), path.join(cwd, "src/tenant_impl.js"));
+    fs.symlinkSync("tenant_impl.js", path.join(cwd, "src/tenant.js"));
+    expect((await dispatch(["compile"], { cwd })).exitCode).toBe(0);
+    expect(JSON.parse((await dispatch(["context", "--task", "student oauth", "--format-version", "2", "--json"], { cwd })).stdout).error).toBeUndefined();
+
+    fs.rmSync(path.join(cwd, "src/tenant.js"));
+    fs.symlinkSync("../secrets/key.js", path.join(cwd, "src/tenant.js"));
+    const v2 = JSON.parse((await dispatch(["context", "--task", "student oauth", "--format-version", "2", "--json"], { cwd })).stdout);
+    expect(v2.error?.code).toBe("VALIDATION_FAILED");
+  });
+
+  test("a retired claim whose file now leaves the repository does not block v2 reads", async () => {
+    const cwd = copyFixture(mockApp);
+    for (const claimFile of ["tenancy/current_tenant_required_for_student_auth.md", "auth/student_oauth_uid_is_tenant_scoped.md"]) {
+      const file = path.join(cwd, "docs/agent-memory/claims", claimFile);
+      fs.writeFileSync(file, fs.readFileSync(file, "utf8").replace(/^status: current$/m, "status: deprecated"));
+    }
+    const recipe = path.join(cwd, "docs/agent-memory/recipes/auth/modify_student_oauth.yaml");
+    fs.writeFileSync(recipe, fs.readFileSync(recipe, "utf8").replace(/^status: current$/m, "status: deprecated"));
+    expect((await dispatch(["compile"], { cwd })).exitCode).toBe(0);
+
+    const outside = fs.mkdtempSync(path.join(os.tmpdir(), "agent-memory-outside-"));
+    fs.writeFileSync(path.join(outside, "secret.js"), "secret\n");
+    fs.rmSync(path.join(cwd, "src/tenant.js"));
+    fs.symlinkSync(path.join(outside, "secret.js"), path.join(cwd, "src/tenant.js"));
+
+    const v2 = JSON.parse((await dispatch(["show", "tenancy.current_tenant.required_for_student_auth", "--format-version", "2", "--json"], { cwd })).stdout);
+    expect(v2.error).toBeUndefined();
+  });
+
   test("v2 reads refuse a source file swapped for a symlink that leaves the repository", async () => {
     const cwd = copyFixture(mockApp);
     expect((await dispatch(["compile"], { cwd })).exitCode).toBe(0);

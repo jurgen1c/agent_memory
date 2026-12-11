@@ -48,6 +48,28 @@ describe("global storage clone and move hardening", () => {
     expect(fs.existsSync(firstDatabase)).toBe(true);
   });
 
+  test("reads refuse a global home or database directory reached through a symlink", () => {
+    const globalHome = makeTempPath("agent-memory-read-home-");
+    const repoRoot = makeGlobalRepo("agent-memory-read-checks-", "read-checks");
+    const compile = runCli(repoRoot, globalHome, ["compile", "--json"]);
+    expect(compile.status).toBe(0);
+    expect(runCli(repoRoot, globalHome, ["query", "oauth"]).status).toBe(0);
+
+    const linkedHome = path.join(makeTempPath("agent-memory-read-link-"), "home");
+    fs.symlinkSync(globalHome, linkedHome);
+    const viaLinkedHome = runCli(repoRoot, linkedHome, ["query", "oauth"]);
+    expect(viaLinkedHome.status).not.toBe(0);
+    expect(viaLinkedHome.stderr).toContain("must be a real directory");
+
+    const databaseDirectory = path.dirname(JSON.parse(compile.stdout).databasePath as string);
+    const moved = `${databaseDirectory}-real`;
+    fs.renameSync(databaseDirectory, moved);
+    fs.symlinkSync(moved, databaseDirectory);
+    const viaLinkedDirectory = runCli(repoRoot, globalHome, ["query", "oauth"]);
+    expect(viaLinkedDirectory.status).not.toBe(0);
+    expect(viaLinkedDirectory.stderr).toContain("symbolic-link component");
+  });
+
   test("detects a moved checkout as one stale mapping plus a new checkout-specific cache", () => {
     const globalHome = makeTempPath("agent-memory-move-home-");
     const originalRoot = makeGlobalRepo("agent-memory-before-move-", "moved-memory");

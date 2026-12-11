@@ -74,33 +74,34 @@ export function claimQualitySignals(claim: MemoryClaim): ClaimQualitySignal[] {
 
 /**
  * Per-claim signals plus signals that need the whole repository, such as rationale
- * text copied across several claims. Keyed by claim ID.
+ * text copied across several claims. The result lines up with the input by index,
+ * so claims that share an ID (an invalid repository) keep their own signals.
+ *
+ * Deprecated and rejected claims are already retired: they get no pruning advice and
+ * do not count toward shared-rationale groups, but other signals still apply.
  */
-export function repositoryQualitySignals(claims: MemoryClaim[]): Map<string, ClaimQualitySignal[]> {
-  // Deprecated and rejected claims are already retired, so pruning advice no longer
-  // applies to them and they do not count toward shared-rationale groups.
-  const active = claims.filter((claim) => !isRetiredClaimStatus(claim.status));
-  const result = new Map(claims.map((claim) => [claim.id, [] as ClaimQualitySignal[]]));
-  const byRationale = new Map<string, MemoryClaim[]>();
+export function repositoryQualitySignals(claims: MemoryClaim[]): ClaimQualitySignal[][] {
+  const result = claims.map((claim) => {
+    const signals = claimQualitySignals(claim);
+    return isRetiredClaimStatus(claim.status) ? signals.filter((signal) => !PRUNING_SIGNAL_CODES.includes(signal.code)) : signals;
+  });
+  const byRationale = new Map<string, number[]>();
 
-  for (const claim of active) {
-    result.set(claim.id, claimQualitySignals(claim));
-  }
-
-  for (const claim of active) {
-    const rationale = claimRationale(claim);
+  claims.forEach((claim, index) => {
+    const rationale = isRetiredClaimStatus(claim.status) ? null : claimRationale(claim);
 
     if (rationale !== null) {
       const key = rationale.toLowerCase().replace(/\s+/g, " ");
-      byRationale.set(key, [...(byRationale.get(key) ?? []), claim]);
+      byRationale.set(key, [...(byRationale.get(key) ?? []), index]);
     }
-  }
+  });
 
   for (const group of byRationale.values()) {
     if (group.length < BOILERPLATE_RATIONALE_MIN_CLAIMS) continue;
 
-    for (const claim of group) {
-      result.get(claim.id)?.push({
+    for (const index of group) {
+      const claim = claims[index];
+      result[index].push({
         code: "RATIONALE_BOILERPLATE",
         claimId: claim.id,
         path: claim.sourcePath,
@@ -180,12 +181,12 @@ export interface QualityReportInput {
 }
 
 /**
- * Ranks active (non-deprecated) claims by how many pruning signals they carry so
+ * Ranks active (not deprecated or rejected) claims by how many pruning signals they carry so
  * reviewers can rewrite or delete the weakest memory first.
  */
 export function buildQualityReport(input: QualityReportInput): QualityReport {
-  const active = input.claims.filter((claim) => claim.status !== "deprecated");
-  const signalsById = repositoryQualitySignals(active);
+  const active = input.claims.filter((claim) => !isRetiredClaimStatus(claim.status));
+  const signalsByIndex = repositoryQualitySignals(active);
   const signalCounts: Partial<Record<ClaimQualitySignalCode, number>> = {};
   const claimTypes: Record<string, number> = {};
 
@@ -194,12 +195,12 @@ export function buildQualityReport(input: QualityReportInput): QualityReport {
   }
 
   const claims = active
-    .map((claim): QualityReportClaim => ({
+    .map((claim, index): QualityReportClaim => ({
       id: claim.id,
       path: claim.sourcePath,
       type: claim.type,
       status: claim.status,
-      signals: (signalsById.get(claim.id) ?? [])
+      signals: signalsByIndex[index]
         .filter((signal) => PRUNING_SIGNAL_CODES.includes(signal.code))
         .sort((left, right) => PRUNING_SIGNAL_CODES.indexOf(left.code) - PRUNING_SIGNAL_CODES.indexOf(right.code))
     }))

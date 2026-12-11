@@ -100,7 +100,7 @@ export async function auditMemoryV2(options: AuditOptions = {}): Promise<AuditRe
     const verify = createGitCommitVerifier(repoRoot, { gitBinary: options.gitBinary, timeoutMs: options.gitTimeoutMs });
     const checks = new Map<string, GitVerificationDiagnostic>();
     const qualitySignals = repositoryQualitySignals(claims);
-    result.claims = claims.map((claim): AuditClaimHealth => {
+    result.claims = claims.map((claim, index): AuditClaimHealth => {
       const rawReference = claim.raw.last_verified_commit;
       const reference = typeof rawReference === "string" ? rawReference.trim() : rawReference;
       const missing = reference == null;
@@ -113,7 +113,7 @@ export async function auditMemoryV2(options: AuditOptions = {}): Promise<AuditRe
       }
       return { id: claim.id, path: claim.sourcePath,
         verificationMetadata: missing ? "missing" : valid && check?.code !== "VERIFICATION_METADATA_MALFORMED" ? "present" : "malformed",
-        verificationCheck: check?.state ?? "not_run", diagnostic: check, qualitySignals: qualitySignals.get(claim.id) ?? [] };
+        verificationCheck: check?.state ?? "not_run", diagnostic: check, qualitySignals: qualitySignals[index] };
     }).sort((a, b) => a.id.localeCompare(b.id));
     {
       const audit = result.structure.state === "valid" ? auditMemory(options) : {

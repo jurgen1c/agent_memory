@@ -113,6 +113,29 @@ verification:
     expect(other === undefined || !("provenance" in other)).toBe(true);
   });
 
+  test("v2 context and query carry decision provenance without full metadata", async () => {
+    const cwd = fixtureWith(decisionClaim(provenance));
+    expect((await dispatch(["compile"], { cwd })).exitCode).toBe(0);
+
+    for (const command of ["context", "query"]) {
+      const v2 = JSON.parse((await dispatch([command, "--task", "invoice close friday", "--format-version", "2", "--budget", "full", "--json"], { cwd })).stdout);
+      expect(v2.error).toBeUndefined();
+      const decision = v2.claims.find((claim: { id: string }) => claim.id === "billing.invoices.close_weekly");
+      expect(decision.metadata).toBeUndefined();
+      expect(decision.provenance).toEqual({
+        decidedBy: "product, billing lead",
+        decidedOn: "2026-11-04",
+        revisitWhen: "finance moves to monthly close",
+        evidence: [
+          { type: "ticket", ref: "BILL-412", note: "finance sign-off" },
+          { type: "conversation", ref: "agent session 2026-11-04" }
+        ]
+      });
+      const other = v2.claims.find((claim: { id: string }) => claim.id !== "billing.invoices.close_weekly");
+      expect(other === undefined || !("provenance" in other)).toBe(true);
+    }
+  });
+
   test("new decision drafts carry provenance fields and still validate", async () => {
     const cwd = copyFixture(mockApp);
     const created = await dispatch(
@@ -146,7 +169,7 @@ describe("audit --quality", () => {
 
     expect(result.exitCode).toBe(0);
     expect(result.stdout).toContain("Agent Memory quality report");
-    expect(result.stdout).toContain("Claims: 6 (6 not deprecated)");
+    expect(result.stdout).toContain("Claims: 6 (6 active)");
     expect(result.stdout).toContain("Recipes: 1");
     expect(result.stdout).toContain("Plan templates: 0");
     expect(result.stdout).toContain("- RATIONALE_BOILERPLATE: 3.");

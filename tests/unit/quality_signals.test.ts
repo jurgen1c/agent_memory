@@ -58,11 +58,11 @@ describe("claim quality signals", () => {
     const unique = claim({ id: "auth.d", body: "## Why It Matters\n\nA specific reason.\n" });
     const signals = repositoryQualitySignals([...claims, unique]);
 
-    for (const item of claims) {
-      expect(signals.get(item.id)?.map((signal) => signal.code)).toContain("RATIONALE_BOILERPLATE");
+    for (const index of [0, 1, 2]) {
+      expect(signals[index].map((signal) => signal.code)).toContain("RATIONALE_BOILERPLATE");
     }
-    expect(signals.get("auth.d")?.map((signal) => signal.code)).not.toContain("RATIONALE_BOILERPLATE");
-    expect(repositoryQualitySignals(claims.slice(0, 2)).get("auth.a")?.map((signal) => signal.code)).not.toContain("RATIONALE_BOILERPLATE");
+    expect(signals[3].map((signal) => signal.code)).not.toContain("RATIONALE_BOILERPLATE");
+    expect(repositoryQualitySignals(claims.slice(0, 2))[0].map((signal) => signal.code)).not.toContain("RATIONALE_BOILERPLATE");
   });
 
   test("reads rationale from any rationale heading", () => {
@@ -99,13 +99,25 @@ describe("quality report", () => {
     const signals = repositoryQualitySignals([
       claim({ id: "a.one", body: rationale }),
       claim({ id: "a.two", body: rationale }),
-      claim({ id: "a.old", status: "deprecated", type: "recipe", body: rationale }),
+      claim({ id: "a.old", status: "deprecated", type: "recipe", body: rationale, raw: { last_verified_commit: null } }),
       claim({ id: "a.rejected", status: "rejected", type: "recipe", body: "" })
     ]);
 
-    expect(signals.get("a.old")).toEqual([]);
-    expect(signals.get("a.rejected")).toEqual([]);
-    expect(signals.get("a.one")?.map((signal) => signal.code)).not.toContain("RATIONALE_BOILERPLATE");
+    // Pruning advice is gone, but missing verification metadata is still reported.
+    expect(signals[2].map((signal) => signal.code)).toEqual(["VERIFICATION_METADATA_MISSING"]);
+    expect(signals[3]).toEqual([]);
+    expect(signals[0].map((signal) => signal.code)).not.toContain("RATIONALE_BOILERPLATE");
+  });
+
+  test("claims that share an ID keep their own signals", () => {
+    const signals = repositoryQualitySignals([
+      claim({ id: "auth.dup", sourcePath: "claims/auth/one.md", type: "recipe" }),
+      claim({ id: "auth.dup", sourcePath: "claims/auth/two.md" })
+    ]);
+
+    expect(signals[0].map((signal) => signal.path)).toEqual(["claims/auth/one.md"]);
+    expect(signals[1]).toEqual([]);
+    expect(signals[0]).not.toBe(signals[1]);
   });
 });
 

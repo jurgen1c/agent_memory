@@ -9,7 +9,7 @@ import { selectProfileTraits, type DroppedProfileTrait, type ProfileMatchDiagnos
 import { getRecipe, searchRecipeMatches, type Recipe, type RecipeMatch, type RecipeMatchReason } from "./recipes";
 import { openSqliteDatabase, type SqliteDatabase } from "./sqlite";
 import type { AgentMemoryConfig } from "./types";
-import { readClaimProvenance, type ClaimProvenance } from "./claim_provenance";
+import { presentClaimProvenance, type ClaimProvenance } from "./claim_provenance";
 import { toFtsPrefixQuery } from "./fts_query";
 
 export type ContextBudget = "small" | "medium" | "full";
@@ -171,20 +171,26 @@ export async function buildContext(options: BuildContextOptions): Promise<AgentC
     });
     const initialMatched = ranked.claims;
     // Baseline claims did not match the task, so they must not pull in recipes as if they had.
-    const fallbackIds = new Set(ranked.fallback ? initialMatched.map((claim) => claim.id) : []);
     const recipeMatches = searchRecipeMatches(opened.database, {
       query: options.task,
       changedFiles: uniqueChangedFiles,
-      claimIds: initialMatched.filter((claim) => !fallbackIds.has(claim.id)).map((claim) => claim.id),
+      claimIds: ranked.fallback ? [] : initialMatched.map((claim) => claim.id),
       recipeIds: explicitRecipeIds,
       includeInactive: explicitRecipeIds.length > 0,
       limit: recipeLimit
     });
-    const matched = expandExplicitClaims(
-      opened.database,
-      expandRecipeRequiredClaims(opened.database, initialMatched, recipeMatches, limits.matched),
-      planContext?.stage.claimRefs ?? []
-    );
+    // A claim a matched recipe or the plan stage asks for is part of the task even when
+    // it is also a baseline claim. Only the rest of the baseline is treated as baseline.
+    const requestedIds = new Set([
+      ...recipeMatches.flatMap((match) => match.recipe.requiredClaims),
+      ...(planContext?.stage.claimRefs ?? [])
+    ]);
+    const fallbackIds = new Set(ranked.fallback ? initialMatched.map((claim) => claim.id).filter((id) => !requestedIds.has(id)) : []);
+    // Baseline claims fill only the slots required claims leave free.
+    const withRequired = ranked.fallback
+      ? uniqueClaims([...expandRecipeRequiredClaims(opened.database, [], recipeMatches, limits.matched), ...initialMatched]).slice(0, limits.matched)
+      : expandRecipeRequiredClaims(opened.database, initialMatched, recipeMatches, limits.matched);
+    const matched = expandExplicitClaims(opened.database, withRequired, planContext?.stage.claimRefs ?? []);
     // Baseline claims are shown, but they did not match the task, so they do not pull in
     // critical rules, related claims, relevant files or verification steps.
     const taskClaims = matched.filter((claim) => !fallbackIds.has(claim.id));
@@ -258,6 +264,10 @@ function emptyProfileResult(): ReturnType<typeof selectProfileTraits> {
       warnings: []
     }
   };
+}
+
+function uniqueClaims(claims: ContextClaim[]): ContextClaim[] {
+  return Array.from(new Map(claims.map((claim) => [claim.id, claim])).values());
 }
 
 function expandExplicitClaims(database: SqliteDatabase, claims: ContextClaim[], claimIds: string[]): ContextClaim[] {
@@ -598,8 +608,7 @@ function hydrateClaim(database: SqliteDatabase, id: string): ContextClaim | null
   }
 
   const metadata = parseJson(row.metadata_json);
-  const provenance = readClaimProvenance(metadata);
-  const hasProvenance = Boolean(provenance.decidedBy || provenance.decidedOn || provenance.revisitWhen || provenance.evidence.length > 0);
+  const provenance = presentClaimProvenance(metadata);
 
   return {
     id: row.id,
@@ -614,7 +623,7 @@ function hydrateClaim(database: SqliteDatabase, id: string): ContextClaim | null
     files: database.all("SELECT path, relation FROM claim_files WHERE claim_id = ? ORDER BY relation, path", [id]),
     tags: database.all<{ tag: string }>("SELECT tag FROM claim_tags WHERE claim_id = ? ORDER BY tag", [id]).map((item) => item.tag),
     verification: readStringArray(metadata, "verification"),
-    ...(hasProvenance ? { provenance } : {})
+    ...(provenance ? { provenance } : {})
   };
 }
 

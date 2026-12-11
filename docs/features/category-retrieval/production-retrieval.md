@@ -32,10 +32,15 @@ excerpts, normalized-body SHA-256, and `cacheFreshness`. It is `current`, or
 `source_missing` when a referenced source or related file no longer exists (the
 claim may be stale; output then also carries the `SOURCE_FILES_MISSING` warning).
 Reads trust the validation done at compile time, which the canonical-content
-fingerprint proves still applies, and do not revalidate. Sections use a
+fingerprint proves still applies, and do not revalidate memory. They do recheck
+each active claim's referenced files: a file that now resolves outside the
+repository or outside `claim_sources` (for example a retargeted symlink) fails the
+read with `VALIDATION_FAILED`. Deprecated and rejected claims are not checked.
+A claim that records decision provenance (`decided_by`, `decided_on`,
+`revisit_when`, `evidence`) carries it as `provenance`. Sections use a
 CommonMark syntax tree (including setext headings, fenced/indented code and HTML
 blocks), exact LF-normalized text, heading occurrence and body-relative line.
-Query/context omit duplicate full-body/metadata payloads; complete `show` includes
+Query/context omit duplicate full-body/metadata payloads (provenance is kept); complete `show` includes
 both plus every authored association, or returns `BUDGET_TOO_SMALL`. No stored
 verification command or Markdown/YAML content is executed.
 

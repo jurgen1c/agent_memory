@@ -7,7 +7,7 @@ import { deriveRepositoryIdentity } from "./memory_key";
 import {
   canonicalRepositoryRoot,
   deriveCheckoutFingerprint,
-  deriveGlobalDatabasePath,
+  resolveGlobalDatabasePathForRead,
   ensureGlobalDatabaseDirectory,
   resolveGlobalHome,
   updateRegistryCheckout
@@ -94,7 +94,7 @@ export function resolveConfiguredDatabaseLocation(
       config,
       repoRoot: repo.root,
       globalLocation: {
-        databasePath: deriveGlobalDatabasePath(globalHome, memoryKey, checkoutFingerprint),
+        databasePath: resolveGlobalDatabasePathForRead(globalHome, memoryKey, checkoutFingerprint),
         checkoutFingerprint,
         repositoryIdentity
       }

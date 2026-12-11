@@ -33,6 +33,12 @@ const OPTIONAL_TEXT_FIELDS = [
   ["revisit_when", "revisitWhen"]
 ] as const;
 
+/** Provenance to show alongside a claim, or undefined when the claim records none. */
+export function presentClaimProvenance(metadata: Record<string, unknown>): ClaimProvenance | undefined {
+  const provenance = readClaimProvenance(metadata);
+  return provenance.decidedBy || provenance.decidedOn || provenance.revisitWhen || provenance.evidence.length > 0 ? provenance : undefined;
+}
+
 /** Reads provenance leniently: malformed entries are skipped here and reported by {@link claimProvenanceIssues}. */
 export function readClaimProvenance(raw: Record<string, unknown>): ClaimProvenance {
   const provenance: ClaimProvenance = { evidence: [] };
