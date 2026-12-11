@@ -418,7 +418,9 @@ function validateClaimFields(
   const evidenceOnly = claim.sourceFiles.length === 0 && hasClaimEvidence(claim.raw);
 
   for (const issue of claimProvenanceIssues(claim.raw)) {
-    addError(issues, `claim.${issue.field.replace(/\[\d+\]$/, "")}.invalid`, issue.message, claim.relativePath, claim.id);
+    const field = issue.field.replace(/\[\d+\]$/, "");
+    const message = field === issue.field ? issue.message : `${issue.field}: ${issue.message}`;
+    addError(issues, `claim.${field}.invalid`, message, claim.relativePath, claim.id);
   }
 
   if (validationConfig.require_source_files && claim.sourceFiles.length === 0 && !evidenceOnly) {

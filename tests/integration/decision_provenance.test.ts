@@ -85,6 +85,8 @@ verification:
     expect(result.stdout).toContain("claim.decided_on.invalid");
     expect(result.stdout).toContain("claim.decided_by.invalid");
     expect(result.stdout).toContain("claim.evidence.invalid");
+    expect(result.stdout).toContain("evidence[0]: evidence entries need a type");
+    expect(result.stdout).toContain("evidence[1]: evidence entries need a type");
   });
 
   test("shows provenance in show and context output", async () => {
