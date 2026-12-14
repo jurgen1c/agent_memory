@@ -130,6 +130,23 @@ describe("upgrade command", () => {
     expect(fs.readFileSync(migrationPath, "utf8")).toBe(current);
   });
 
+  test("a checkout named repo-memory cannot upgrade a neighboring migration skill", async () => {
+    const parent = fs.mkdtempSync(path.join(os.tmpdir(), "agent-memory-siblings-"));
+    const cwd = path.join(parent, "repo-memory");
+    const outside = path.join(parent, "repo-memory-migration");
+    fs.mkdirSync(cwd);
+    fs.mkdirSync(outside);
+    fs.writeFileSync(path.join(cwd, "agent-memory.config.yaml"), oldConfig().replace(".codex/skills/repo-memory/SKILL.md", "SKILL.md"));
+    const planted = oldGeneratedSkill().replace("repo-memory -->", "repo-memory-migration -->");
+    fs.writeFileSync(path.join(outside, "SKILL.md"), planted);
+
+    const result = await dispatch(["upgrade", "--write"], { cwd });
+    expect(result.exitCode).toBe(0);
+    expect(fs.readFileSync(path.join(outside, "SKILL.md"), "utf8")).toBe(planted);
+    expect(fs.existsSync(path.join(outside, "references"))).toBe(false);
+    expect(result.stdout).toContain("Migration skill beside SKILL.md escapes the repository root");
+  });
+
   test("does not follow a migration skill directory that is a symlink out of the repository", async () => {
     const repoRoot = makeRepo(oldConfig());
     const outside = fs.mkdtempSync(path.join(os.tmpdir(), "agent-memory-outside-"));
@@ -674,6 +691,7 @@ This repository uses \`agent-memory\`, but this file is hand-maintained.
     expect(result.exitCode).toBe(0);
     expect(fs.existsSync(skillPath)).toBe(true);
     expect(fs.readFileSync(skillPath, "utf8")).toContain("This repository uses `agent-memory`");
+    expect(fs.existsSync(path.join(skillRoot, "references/claims.md"))).toBe(true);
   });
 });
 

@@ -109,6 +109,19 @@ describe("production v2 output", () => {
     expect(model.warnings).toEqual(["REQUIRED_CONTEXT_OMITTED", "OUTPUT_TRUNCATED"]);
   });
 
+  test("source drift warnings track only the missing claims retained after truncation", () => {
+    const input = graph();
+    input.claims[2].cacheFreshness = "source_missing";
+    input.claims[2].claim = "z".repeat(10000);
+    const pack = () => success(packContextOutput({ mode: "task", maxBytes: 4096 }, input));
+    const trimmed = pack();
+    expect(trimmed.budget.omitted.claims).toBe(1);
+    expect(trimmed.warnings).toEqual(["OUTPUT_TRUNCATED"]);
+
+    input.claims[1].cacheFreshness = "source_missing";
+    expect(pack().warnings).toEqual(["SOURCE_FILES_MISSING", "OUTPUT_TRUNCATED"]);
+  });
+
   test("exact cap and one byte over use actual LF and self-count bytes", () => {
     const input = graph();
     const initial = success(packContextOutput({ mode: "task", maxBytes: 9999 }, input));

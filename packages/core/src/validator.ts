@@ -437,12 +437,9 @@ function validateClaimFields(
     addError(issues, "claim.tags.required", "Claim must include at least one tag.", claim.relativePath, claim.id);
   }
 
-  if (validationConfig.require_verification && !evidenceOnly) {
-    const verification = claim.raw.verification;
-
-    if (!Array.isArray(verification) || !verification.every((item) => typeof item === "string") || verification.length === 0) {
-      addError(issues, "claim.verification.required", "Claim must include at least one verification step.", claim.relativePath, claim.id);
-    }
+  const verification = readOptionalStringArray(claim.raw, "verification", claim.relativePath, issues);
+  if (validationConfig.require_verification && !evidenceOnly && verification.length === 0) {
+    addError(issues, "claim.verification.required", "Claim must include at least one verification step.", claim.relativePath, claim.id);
   }
 
   if (claim.status === "current") {

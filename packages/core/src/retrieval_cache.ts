@@ -62,7 +62,7 @@ function hydrateClaims(database: SqliteDatabase, loaded: LoadedConfig): CachedCl
     let state = states.get(file);
     if (state === undefined) {
       state = checkRepoReference(loaded.repo.root, file);
-      if (state === "present" && !evaluateClaimSourcePath(file, loaded.config.claim_sources, loaded.repo.root).eligible) state = "policy_denied";
+      if (state !== "outside_repo" && !evaluateClaimSourcePath(file, loaded.config.claim_sources, loaded.repo.root).eligible) state = "policy_denied";
       states.set(file, state);
     }
     return state;

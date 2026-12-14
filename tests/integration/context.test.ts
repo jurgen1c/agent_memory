@@ -23,8 +23,30 @@ describe("context command", () => {
     expect(result.stdout).toContain("## Matched Recipes");
     expect(result.stdout).toContain("recipe.auth.modify_student_oauth");
     expect(result.stdout).toContain("Matched because:");
+    expect(result.stdout).toContain("Current procedure");
+    expect(result.stdout).toContain("Independently review");
     expect(result.stdout).toContain("## Verification");
     expect(result.stdout).toContain("bun test");
+  });
+
+  test.each(["deprecated", "needs_review"])("labels %s recipes as reference material and keeps their commands out of task verification", async (status) => {
+    const cwd = copyFixture(mockApp);
+    const file = path.join(cwd, "docs/agent-memory/recipes/auth/modify_student_oauth.yaml");
+    replaceStatus(file, status);
+    fs.writeFileSync(file, fs.readFileSync(file, "utf8").replace("bun test", "historical-check"));
+    expect((await dispatch(["compile"], { cwd })).exitCode).toBe(0);
+
+    const args = ["context", "--task", "student oauth", "--format-version", "1"];
+    const result = await dispatch(args, { cwd });
+    expect(result.stdout).toContain(`Modify student OAuth safely (${status})`);
+    expect(result.stdout).toContain("Reference only");
+    expect(result.stdout).toContain("Matched because:");
+    expect(result.stdout).not.toContain("historical-check");
+    expect(result.stdout).not.toContain("Follow these repository procedures");
+    expect(result.stdout).not.toContain("Current procedure");
+    const json = JSON.parse((await dispatch([...args, "--json"], { cwd })).stdout);
+    expect(json.matchedRecipes[0].verification).toEqual(["historical-check"]);
+    expect(json.verificationSteps).not.toContain("historical-check");
   });
 
   test("renders recipes before claims and relevant files last", async () => {
@@ -73,7 +95,7 @@ describe("context command", () => {
     expect(result.stdout).toContain("No claims matched this task or these files. Showing baseline claims");
     expect(result.stdout).toContain("No recipe matched this task.");
     expect(json.baselineFallback).toBe(true);
-    expect(json.matchedClaims.length).toBeGreaterThan(0);
+    expect(json.matchedClaims.map((claim: { severity: string }) => claim.severity)).toEqual(["critical", "important"]);
     expect(json.matchedRecipes).toEqual([]);
     // Baseline claims did not match, so they add no related claims, files or verification.
     expect(json.relatedClaims).toEqual([]);
@@ -108,6 +130,49 @@ describe("context command", () => {
     // The required claims keep their related claims and files.
     expect(json.relatedClaims.length).toBeGreaterThan(0);
     expect(json.relevantFiles).toEqual(expect.arrayContaining(["src/auth.js"]));
+  });
+
+  test("keeps the most severe baseline claims when recipe requirements take a slot", async () => {
+    const cwd = copyFixture(mockApp);
+    for (const name of ["alpha", "beta", "required"]) {
+      writeFactClaim(path.join(cwd, `docs/agent-memory/claims/aaa/${name}.md`), {
+        id: `aaa.baseline.${name}`, title: `Baseline ${name}`, claim: `Baseline claim for ${name}.`
+      });
+    }
+    writeRecipe(cwd, ["aaa.baseline.required"]);
+    expect((await dispatch(["compile"], { cwd })).exitCode).toBe(0);
+    const args = ["context", "--task", "zzqx", "--recipe", "recipe.auth.recipe_limit", "--budget", "small", "--json"];
+    const json = JSON.parse((await dispatch(args, { cwd })).stdout);
+    expect(json.matchedClaims.map((claim: { id: string }) => claim.id)).toEqual([
+      "aaa.baseline.required", "tenancy.current_tenant.required_for_student_auth", "auth.student_oauth.uid_is_tenant_scoped"
+    ]);
+  });
+
+  test("budgets related claims by unused edges and retains graph verification for baseline matches", async () => {
+    const cwd = copyFixture(mockApp);
+    fs.writeFileSync(path.join(cwd, "src/audit.js"), "");
+    writeClaim(cwd, { id: "auth.audit.log", title: "Audit log", sourceFile: "src/audit.js" });
+    const file = path.join(cwd, "docs/agent-memory/claims/auth/log.md");
+    fs.writeFileSync(file, fs.readFileSync(file, "utf8").replace("bun test", "verify-audit"));
+    fs.appendFileSync(path.join(cwd, "docs/agent-memory/graph/auth-tenancy.yaml"), `
+  - source: auth.student_oauth.uid_is_tenant_scoped
+    target: tenancy.current_tenant.required_for_student_auth
+    relation: same_area
+    strength: 20
+  - source: auth.student_oauth.uid_is_tenant_scoped
+    target: auth.audit.log
+    relation: requires
+    strength: 90
+`);
+    expect((await dispatch(["compile"], { cwd })).exitCode).toBe(0);
+
+    for (const task of [[], ["--task", "zzqx"]]) {
+      const args = ["context", ...task, "--recipe", "recipe.auth.modify_student_oauth", "--budget", "small", "--json"];
+      const json = JSON.parse((await dispatch(args, { cwd })).stdout);
+      expect(json.relatedClaims.map((item: { relation: { strength: number } }) => item.relation.strength)).toEqual([95, 90]);
+      expect(json.relevantFiles).toContain("src/audit.js");
+      expect(json.verificationSteps).toContain("verify-audit");
+    }
   });
 
   test("lists each related claim once when several matched claims reach it", async () => {
@@ -203,6 +268,15 @@ edges:
 
     expect(result.exitCode).toBe(0);
     expect(parsed.verificationSteps).toEqual(["bun test"]);
+  });
+
+  test("preserves distinct quoted arguments and trailing periods in commands", async () => {
+    const cwd = copyFixture(mockApp);
+    const file = path.join(cwd, "docs/agent-memory/recipes/auth/modify_student_oauth.yaml");
+    fs.appendFileSync(file, '  - bun test -t "a  b"\n  - bun test -t "a b"\n  - bun test .\n');
+    expect((await dispatch(["compile"], { cwd })).exitCode).toBe(0);
+    const result = await dispatch(["context", "--task", "student oauth", "--json"], { cwd });
+    expect(JSON.parse(result.stdout).verificationSteps).toEqual(["bun test", 'bun test -t "a  b"', 'bun test -t "a b"', "bun test ."]);
   });
 
   test("handles punctuation in task text without FTS syntax errors", async () => {

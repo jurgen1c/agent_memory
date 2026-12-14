@@ -59,6 +59,18 @@ describe("decision provenance", () => {
     expect(result.exitCode).toBe(0);
   });
 
+  test.each(["run-tests", "[bun test, 42]", "null"])("rejects malformed optional verification %s", async (value) => {
+    const cwd = fixtureWith(decisionClaim(`${provenance}\nverification: ${value}`));
+    const result = await dispatch(["validate"], { cwd });
+    expect(result.exitCode).toBe(2);
+    expect(result.stdout).toContain("verification.schema");
+  });
+
+  test("accepts an empty verification list for an evidence-backed decision", async () => {
+    const cwd = fixtureWith(decisionClaim(`${provenance}\nverification: []`));
+    expect((await dispatch(["validate"], { cwd })).exitCode).toBe(0);
+  });
+
   test("still requires source files when a claim has no evidence", async () => {
     const cwd = fixtureWith(decisionClaim("source_files: []\nverification:\n  - bun test"));
     const result = await dispatch(["validate"], { cwd });
@@ -113,6 +125,24 @@ verification:
     ]);
     const other = json.matchedClaims.find((claim: { id: string }) => claim.id !== "billing.invoices.close_weekly");
     expect(other === undefined || !("provenance" in other)).toBe(true);
+  });
+
+  test("shows decision provenance once even when reached only through a required edge", async () => {
+    const cwd = fixtureWith(decisionClaim(provenance));
+    fs.appendFileSync(path.join(cwd, "docs/agent-memory/graph/auth-tenancy.yaml"), `
+  - source: auth.student_oauth.uid_is_tenant_scoped
+    target: billing.invoices.close_weekly
+    relation: requires
+    strength: 90
+`);
+    expect((await dispatch(["compile"], { cwd })).exitCode).toBe(0);
+
+    const render = async (task: string) => (await dispatch(["context", "--task", task, "--format-version", "1"], { cwd })).stdout;
+    const related = (await render("oauth")).split("## Related Claims")[1];
+    expect(related).toContain("Decided: 2026-11-04 by product, billing lead");
+    expect(related).toContain("Evidence: ticket BILL-412 (finance sign-off)");
+    expect(related).toContain("Revisit when: finance moves to monthly close");
+    expect((await render("oauth invoice")).match(/Decided: 2026-11-04/g)).toHaveLength(1);
   });
 
   test("v2 context and query carry decision provenance without full metadata", async () => {

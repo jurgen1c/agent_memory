@@ -22,7 +22,7 @@ describe("install-skill command", () => {
     expect(result.stdout).toContain("created");
     expect(content.startsWith(`---
 name: repo-memory
-description: Use this skill whenever working in this repository to sync and retrieve agent-memory context before code changes, follow matched recipes, and before finishing record decisions, reusable procedures, and non-obvious constraints that future agents would otherwise get wrong.
+description: Use this skill whenever working in this repository to sync and retrieve agent-memory context before code changes, review current recipes, and before finishing record decisions, reusable procedures, and non-obvious constraints that future agents would otherwise get wrong.
 version: ${PACKAGE_VERSION}
 user-invocable: false
 ---
@@ -55,7 +55,9 @@ user-invocable: false
     expect(content).toContain("use your own task planning");
     expect(content).toContain("references/profiles.md");
     expect(content).toContain("references/delegation.md");
-    expect(content).toContain("If context includes matched recipes");
+    expect(content).toContain("Use only `current` recipes as procedures");
+    expect(content).toContain("Treat all other matches as historical or unverified references");
+    expect(content).toContain("Independently review each command");
     expect(content).not.toContain("plans finish <id>");
     expect(fs.existsSync(path.join(repoRoot, ".codex/skills/repo-memory/references/claims.md"))).toBe(true);
     expect(fs.existsSync(path.join(repoRoot, ".codex/skills/repo-memory/references/memory-worthiness.md"))).toBe(true);

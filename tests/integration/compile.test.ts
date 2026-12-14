@@ -331,6 +331,19 @@ stages:
     expect(v2.error?.code).toBe("VALIDATION_FAILED");
   });
 
+  test("v2 reads reject missing files under a newly denied directory symlink", async () => {
+    const cwd = copyFixture(mockApp);
+    fs.appendFileSync(path.join(cwd, "agent-memory.config.yaml"), "\nclaim_sources:\n  allow: []\n  deny: [secrets/**]\n");
+    expect((await dispatch(["compile"], { cwd })).exitCode).toBe(0);
+    fs.renameSync(path.join(cwd, "src"), path.join(cwd, "original-src"));
+    fs.mkdirSync(path.join(cwd, "secrets"));
+    fs.symlinkSync("secrets", path.join(cwd, "src"), "dir");
+
+    expect((await dispatch(["validate"], { cwd })).stdout).toContain("claim.source_files.denied");
+    const v2 = await dispatch(["context", "--task", "student oauth", "--format-version", "2", "--json"], { cwd });
+    expect(JSON.parse(v2.stdout).error?.code).toBe("VALIDATION_FAILED");
+  });
+
   test("a retired claim whose file now leaves the repository does not block v2 reads", async () => {
     const cwd = copyFixture(mockApp);
     for (const claimFile of ["tenancy/current_tenant_required_for_student_auth.md", "auth/student_oauth_uid_is_tenant_scoped.md"]) {

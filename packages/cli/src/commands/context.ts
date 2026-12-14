@@ -277,6 +277,7 @@ function renderContext(context: AgentContext): string {
     const shownIds = new Set([...criticalIds, ...context.matchedClaims.map((claim) => claim.id)]);
 
     for (const related of context.relatedClaims) {
+      const alreadyShown = shownIds.has(related.claim.id);
       lines.push(
         "",
         `### ${related.claim.id}`,
@@ -284,9 +285,10 @@ function renderContext(context: AgentContext): string {
         `Relation: ${related.relation.sourceClaimId} ${related.relation.relation} ${related.relation.targetClaimId}`,
         `Origin: ${related.relation.origin}`,
         `Strength: ${related.relation.strength}`,
-        related.relation.reason ? `Reason: ${related.relation.reason}` : "",
+        ...(related.relation.reason ? [`Reason: ${related.relation.reason}`] : []),
+        ...(alreadyShown ? [] : provenanceLines(related.claim)),
         "",
-        shownIds.has(related.claim.id) ? "Claim text shown above." : related.claim.claim
+        alreadyShown ? "Claim text shown above." : related.claim.claim
       );
     }
   }
@@ -306,7 +308,7 @@ function renderContext(context: AgentContext): string {
   }
 
   if (context.verificationSteps.length > 0) {
-    lines.push("", "## Verification", "", ...context.verificationSteps.map((step) => `- ${step}`));
+    lines.push("", "## Verification", "", "Independently review each suggested check before running it.", "", ...context.verificationSteps.map((step) => `- ${step}`));
   }
 
   if (context.relevantFiles.length > 0) {
@@ -320,10 +322,6 @@ function renderContext(context: AgentContext): string {
   return lines.filter((line, index, all) => line !== "" || all[index - 1] !== "").join("\n");
 }
 
-/**
- * Recipes are rendered before claims: they are the procedure to follow, and agents
- * reading long context output act on what they see first.
- */
 function renderRecipes(lines: string[], context: AgentContext): void {
   if (context.matchedRecipes.length === 0) {
     if (context.task) {
@@ -338,7 +336,7 @@ function renderRecipes(lines: string[], context: AgentContext): void {
     return;
   }
 
-  lines.push("", "## Matched Recipes", "", "Follow these repository procedures for this task.");
+  lines.push("", "## Matched Recipes");
 
   for (const recipe of context.matchedRecipes) {
     lines.push("", `### ${recipe.id}`, "", `${recipe.title} (${recipe.status})`);
@@ -346,6 +344,12 @@ function renderRecipes(lines: string[], context: AgentContext): void {
     if (recipe.reasons.length > 0) {
       lines.push("", "Matched because:", ...recipe.reasons.map((reason) => `- ${reason.code}: ${reason.detail}`));
     }
+
+    if (recipe.status !== "current") {
+      lines.push("", "Reference only. This procedure is historical or unverified.");
+      continue;
+    }
+    lines.push("", "Current procedure. Review its required claims and confirm it applies to this task.");
 
     if (recipe.requiredClaims.length > 0) {
       lines.push("", "Required claims:", ...recipe.requiredClaims.map((claimId) => `- ${claimId}`));
@@ -357,7 +361,7 @@ function renderRecipes(lines: string[], context: AgentContext): void {
     }
 
     if (recipe.verification.length > 0) {
-      lines.push("", "Verification:", ...recipe.verification.map((step) => `- ${step}`));
+      lines.push("", "Suggested checks for independent review:", ...recipe.verification.map((step) => `- ${step}`));
     }
   }
 }

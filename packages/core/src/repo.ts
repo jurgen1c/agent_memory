@@ -65,13 +65,11 @@ export function resolveRepoOutputPath(repoRoot: string, targetPath: string): str
  */
 export function resolveRepoSiblingOutputPath(repoRoot: string, absoluteBasePath: string, relativePath: string): string {
   const target = path.join(path.dirname(absoluteBasePath), relativePath);
-  const fromRoot = path.relative(repoRoot, target);
-
-  if (fromRoot === ".." || fromRoot.startsWith(`..${path.sep}`) || path.isAbsolute(fromRoot)) {
+  if (path.isAbsolute(absoluteBasePath) && !isPathInside(repoRoot, absoluteBasePath) && !isPathInside(repoRoot, target)) {
     return target;
   }
 
-  return resolveRepoOutputPath(repoRoot, fromRoot);
+  return resolveRepoOutputPath(repoRoot, path.relative(repoRoot, target));
 }
 
 export function normalizeRepoRelativePath(repoRoot: string, targetPath: string): string {

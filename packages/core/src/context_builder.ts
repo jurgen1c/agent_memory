@@ -203,17 +203,18 @@ export async function buildContext(options: BuildContextOptions): Promise<AgentC
       recipeLimit,
       opened.contextDefaults.include_recipe_diagnostics
     );
-    const claimsById = new Map([...criticalRules, ...matched, ...related.map((item) => item.claim)].map((claim) => [claim.id, claim]));
-    const taskContextClaims = [...claimsById.values()].filter((claim) => !fallbackIds.has(claim.id) || criticalRules.some((rule) => rule.id === claim.id));
+    const relatedContext = related.map((item) => item.claim);
+    const allClaims = uniqueClaims([...criticalRules, ...matched, ...relatedContext]);
+    const taskContextClaims = uniqueClaims([...criticalRules, ...taskClaims, ...relatedContext]);
     const profileResult = opened.contextDefaults.include_profile_traits
       ? selectProfileTraits(opened.database, {
           task: options.task,
           changedFiles: uniqueChangedFiles,
-          systems: Array.from(new Set([...claimsById.values()].map((claim) => claim.system))),
+          systems: Array.from(new Set(allClaims.map((claim) => claim.system))),
           recipeIds: matchedRecipes.map((recipe) => recipe.id),
           planId: planContext?.planId ?? options.planId,
           stageId: planContext?.stage.id ?? options.stageId,
-          claimTypes: Array.from(new Set([...claimsById.values()].map((claim) => claim.type))),
+          claimTypes: Array.from(new Set(allClaims.map((claim) => claim.type))),
           profileAlias: options.profileAlias,
           traitIds: explicitProfileTraitIds,
           limit: Math.min(opened.contextDefaults.profile_trait_limit, limits.profiles),
@@ -224,7 +225,7 @@ export async function buildContext(options: BuildContextOptions): Promise<AgentC
     const profileDiagnosticWarnings = opened.contextDefaults.include_profile_diagnostics ? profileResult.diagnostics.warnings : [];
     const warnings = [
       ...(planContext?.warnings ?? []),
-      ...warningLines([...claimsById.values()]),
+      ...warningLines(allClaims),
       ...recipeWarningLines(opened.database, matchedRecipes),
       ...planStageWarningLines(opened.database, planContext?.stage),
       ...profileDiagnosticWarnings
@@ -336,19 +337,19 @@ function rankClaims(
 
   const fallback = scores.size === 0 && options.allowFallback !== false;
 
-  if (fallback) {
-    for (const row of database.all<{ id: string }>(
-      `SELECT id FROM claims WHERE status IN (${ACTIVE_STATUSES.map(() => "?").join(",")}) ORDER BY severity = 'critical' DESC, id LIMIT ?`,
-      [...ACTIVE_STATUSES, options.limit]
-    )) {
-      scores.set(row.id, 1);
-    }
-  }
+  const ids = fallback
+    ? database.all<{ id: string }>(
+        `SELECT id FROM claims WHERE status IN (${ACTIVE_STATUSES.map(() => "?").join(",")})
+         ORDER BY severity = 'critical' DESC, severity = 'important' DESC, severity = 'normal' DESC, id LIMIT ?`,
+        [...ACTIVE_STATUSES, options.limit]
+      ).map((row) => row.id)
+    : Array.from(scores.entries())
+        .sort((left, right) => right[1] - left[1] || left[0].localeCompare(right[0]))
+        .slice(0, options.limit)
+        .map(([id]) => id);
 
-  const claims = Array.from(scores.entries())
-    .sort((left, right) => right[1] - left[1] || left[0].localeCompare(right[0]))
-    .slice(0, options.limit)
-    .map(([id]) => hydrateClaim(database, id))
+  const claims = ids
+    .map((id) => hydrateClaim(database, id))
     .filter((claim): claim is ContextClaim => claim !== null);
 
   return { claims, fallback: fallback && claims.length > 0 };
@@ -448,7 +449,7 @@ function relatedClaims(database: SqliteDatabase, seeds: ContextClaim[], depth: n
   for (let level = 0; level < maxDepth && frontier.length > 0; level += 1) {
     // Ties keep discovery order, so an edge between two seeds lists the later seed
     // under the earlier, higher-ranked one.
-    const candidates = new Map<string, { relations: RelationRow[]; order: number }>();
+    const candidates: Array<{ relatedId: string; relation: RelationRow }> = [];
 
     for (const currentId of frontier) {
       const relationRows = database.all<RelationRow>(
@@ -466,26 +467,20 @@ function relatedClaims(database: SqliteDatabase, seeds: ContextClaim[], depth: n
           continue;
         }
 
-        const candidate = candidates.get(relatedId) ?? { relations: [], order: candidates.size };
-        candidate.relations.push(relation);
-        candidates.set(relatedId, candidate);
+        candidates.push({ relatedId, relation });
       }
     }
 
     const nextFrontier: string[] = [];
-    const ordered = Array.from(candidates.entries())
-      .map(([relatedId, candidate]) => ({ relatedId, order: candidate.order, relations: candidate.relations.sort(compareRelations) }))
-      .sort((left, right) => compareRelations(left.relations[0], right.relations[0]) || left.order - right.order);
+    // Compete edge by edge so a consumed relation cannot promote a weaker one.
+    candidates.sort((left, right) => compareRelations(left.relation, right.relation));
 
-    for (const { relatedId, relations } of ordered) {
-      // Use the strongest edge not already listed for the other end of it.
-      const relation = relations.find((row) => !usedRelations.has(relationKeyOf(row)));
-
-      if (!relation) {
+    for (const { relatedId, relation } of candidates) {
+      const relationKey = relationKeyOf(relation);
+      if (emitted.has(relatedId) || usedRelations.has(relationKey)) {
         continue;
       }
 
-      const relationKey = relationKeyOf(relation);
       const claim = hydrateClaim(database, relatedId);
 
       if (!claim) {
@@ -702,9 +697,8 @@ function collectRelevantFiles(claims: ContextClaim[], recipes: ContextRecipe[], 
 }
 
 /**
- * Plan stage and recipe verification come first because they describe the task's
- * procedure; claim verification follows. Steps that differ only by a leading
- * "Run " or whitespace are the same command and are listed once.
+ * Plan stage and current recipe suggestions come first, followed by claim checks.
+ * Ignore prose wrappers but preserve whitespace within command arguments.
  */
 function collectVerificationSteps(claims: ContextClaim[], recipes: ContextRecipe[], planStage?: PlanRunStageDetail): string[] {
   const steps = new Map<string, string>();
@@ -717,14 +711,17 @@ function collectVerificationSteps(claims: ContextClaim[], recipes: ContextRecipe
   };
 
   planStage?.verification.forEach(add);
-  recipes.forEach((recipe) => recipe.verification.forEach(add));
+  for (const recipe of recipes) {
+    if (recipe.status === "current") recipe.verification.forEach(add);
+  }
   claims.forEach((claim) => claim.verification.forEach(add));
 
   return Array.from(steps.values());
 }
 
 function normalizeVerificationStep(step: string): string {
-  return step.trim().replace(/^run\s+/i, "").replace(/\s+/g, " ").replace(/\.$/, "");
+  const trimmed = step.trim();
+  return /^run\s+/i.test(trimmed) ? trimmed.replace(/^run\s+/i, "").replace(/(\S)\.$/, "$1") : trimmed;
 }
 
 function toContextPlanStage(planId: string, stage: PlanRunStageDetail): ContextPlanStage {
