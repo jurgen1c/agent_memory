@@ -117,9 +117,9 @@ export function repositoryQualitySignals(claims: MemoryClaim[]): ClaimQualitySig
 
 /** The text of a claim's rationale section, or null when absent, empty, or a TODO placeholder. */
 export function claimRationale(claim: Pick<MemoryClaim, "body">): string | null {
-  const texts = parseClaimSections(claim.body)
+  const texts = parseClaimSections(claim.body, { includeHeadings: false })
     .filter((section) => RATIONALE_HEADING.test(section.heading.trim()))
-    .map((section) => section.text.replace(/^#{1,6}[^\n]*\n?/, "").trim())
+    .map((section) => section.text.trim())
     .filter((text) => text.length > 0 && !/^todo\b/i.test(text));
 
   return texts.length > 0 ? texts.join("\n\n") : null;

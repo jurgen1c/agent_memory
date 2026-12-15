@@ -28,6 +28,7 @@ user-invocable: false
 ---
 
 <!-- agent-memory:generated-skill repo-memory -->
+<!-- agent-memory:hash-required -->
 # Repo Memory Skill
 `)).toBe(true);
     expect(content).toContain("agent-memory sync");
@@ -37,8 +38,11 @@ user-invocable: false
     expect(content).toContain("A code change by itself is not a reason to write memory.");
     expect(content).not.toContain("If behavior changed, update or add atomic claims.");
     expect(content).toContain("## Challenging Decisions");
+    expect(content).toContain("Only `current` decisions are defaults");
+    expect(content).toContain("historical context only");
+    expect(content).not.toContain("Follow them by default");
     expect(content).toContain("Do not silently work around a decision, and do not silently rewrite it.");
-    expect(content).toContain("If a decision conflicts with code, the code may be the bug");
+    expect(content).toContain("If a current decision conflicts with code, the code may be the bug");
     expect(content).toContain("or a claim is marked `source_missing`, the code moved.");
     expect(content).not.toContain("If memory conflicts with code, trust code and update or deprecate memory.");
     const claimsReference = fs.readFileSync(path.join(path.dirname(skillPath), "references/claims.md"), "utf8");
@@ -178,6 +182,7 @@ user-invocable: false
 ---
 
 <!-- agent-memory:generated-skill repo-memory-migration -->
+<!-- agent-memory:hash-required -->
 # Repo Memory Migration Skill
 `)).toBe(true);
     expect(content).toContain("migrate-docs --from <existing-docs> --system <system> --automatic");
@@ -249,6 +254,38 @@ user-invocable: false
     expect(fs.readFileSync(path.join(skillDir, "references/profiles.md"), "utf8")).toContain("agent-memory:generated-reference");
   });
 
+  test("reinstall and upgrade refuse dangling symlinks at generated reference paths", async () => {
+    const cwd = makeGitRepo();
+    expect((await dispatch(["init", "--yes", "--agent", "codex"], { cwd })).exitCode).toBe(0);
+    const reference = path.join(cwd, ".codex/skills/repo-memory/references/claims.md");
+    const outside = path.join(makeGitRepo(), "claims.md");
+    fs.unlinkSync(reference);
+    fs.symlinkSync(outside, reference);
+    await expect(dispatch(["install-skill", "--agent", "codex"], { cwd })).rejects.toThrow("symlink");
+    expect((await dispatch(["upgrade", "--write", "--force"], { cwd })).stdout).toContain("Skill reference references/claims.md beside");
+    expect(fs.readlinkSync(reference)).toBe(outside);
+    expect(fs.existsSync(outside)).toBe(false);
+  });
+
+  test.each(["removed", "malformed"])("upgrade protects skills and references with %s hashes", async (damage) => {
+    const cwd = makeGitRepo();
+    expect((await dispatch(["init", "--yes"], { cwd })).exitCode).toBe(0);
+    const files = ["docs/agent-memory/AGENT_SKILL.md", ".codex/skills/repo-memory/references/claims.md"];
+    for (const file of files) {
+      const target = path.join(cwd, file);
+      const current = fs.readFileSync(target, "utf8");
+      const edited = withoutContentHash(current) + "Local edits.\n";
+      fs.writeFileSync(target, damage === "removed" ? edited : edited + "<!-- agent-memory:content-sha256 damaged -->\n");
+    }
+    const result = await dispatch(["upgrade", "--write"], { cwd });
+    for (const file of files) {
+      expect(result.stdout).toContain(`${file} (custom content requires --force)`);
+      expect(fs.readFileSync(path.join(cwd, file), "utf8")).toContain("Local edits.");
+    }
+    expect((await dispatch(["upgrade", "--write", "--force"], { cwd })).exitCode).toBe(0);
+    for (const file of files) expect(fs.readFileSync(path.join(cwd, file), "utf8")).not.toContain("Local edits.");
+  });
+
   test("reinstalling keeps a generated skill that was edited locally", async () => {
     const repoRoot = makeGitRepo();
     expect((await dispatch(["init", "--yes", "--agent", "generic"], { cwd: repoRoot })).exitCode).toBe(0);
@@ -279,7 +316,7 @@ user-invocable: false
     const repoRoot = makeGitRepo();
     expect((await dispatch(["init", "--yes", "--agent", "generic"], { cwd: repoRoot })).exitCode).toBe(0);
     const skillPath = path.join(repoRoot, "docs/agent-memory/AGENT_SKILL.md");
-    const legacy = `${withoutContentHash(fs.readFileSync(skillPath, "utf8"))}\nTeam note from before content hashes.\n`;
+    const legacy = "<!-- agent-memory:generated-skill repo-memory -->\n# Repository Memory Instructions\nTeam note from before content hashes.\n";
     fs.writeFileSync(skillPath, legacy);
 
     const reinstall = await dispatch(["install-skill", "--agent", "generic"], { cwd: repoRoot });

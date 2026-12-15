@@ -93,7 +93,10 @@ export function claimProvenanceIssues(raw: Record<string, unknown>): ClaimProven
   }
 
   raw.evidence.forEach((item, index) => {
-    if (!asEvidence(item)) {
+    const unknown = unknownEvidenceFields(item);
+    if (unknown.length > 0) {
+      issues.push({ field: `evidence[${index}]`, message: `Unknown evidence field: ${unknown.join(", ")}. Allowed fields are type, ref, and note.` });
+    } else if (!asEvidence(item)) {
       issues.push({
         field: `evidence[${index}]`,
         message: `evidence entries need a type (${CLAIM_EVIDENCE_TYPES.join(", ")}), a non-empty ref, and an optional string note.`
@@ -123,8 +126,13 @@ export function formatClaimProvenance(provenance: ClaimProvenance): string[] {
   return lines;
 }
 
+function unknownEvidenceFields(value: unknown): string[] {
+  if (value === null || typeof value !== "object" || Array.isArray(value)) return [];
+  return Object.keys(value).filter((key) => !["type", "ref", "note"].includes(key));
+}
+
 function asEvidence(value: unknown): ClaimEvidence | null {
-  if (value === null || typeof value !== "object" || Array.isArray(value)) {
+  if (value === null || typeof value !== "object" || Array.isArray(value) || unknownEvidenceFields(value).length > 0) {
     return null;
   }
 

@@ -107,6 +107,8 @@ describe("global storage clone and move hardening", () => {
     const registryPath = path.join(globalHome, "registry.json");
     const before = fs.readFileSync(registryPath, "utf8");
     const beforeMtime = fs.statSync(registryPath).mtimeMs;
+    const lock = path.join(globalHome, "registry.lock");
+    fs.writeFileSync(lock, "held by another process");
 
     for (const args of [
       ["query", "oauth"],
@@ -120,6 +122,59 @@ describe("global storage clone and move hardening", () => {
 
     expect(fs.readFileSync(registryPath, "utf8")).toBe(before);
     expect(fs.statSync(registryPath).mtimeMs).toBe(beforeMtime);
+    expect(fs.readFileSync(lock, "utf8")).toBe("held by another process");
+  });
+
+  test("reads do not create a missing global home or register a new checkout", () => {
+    const globalHome = path.join(makeTempPath("agent-memory-parent-"), "home");
+    const repoRoot = makeGlobalRepo("agent-memory-unregistered-", "unregistered");
+    expect(runCli(repoRoot, globalHome, ["query", "oauth"]).status).toBe(7);
+    expect(fs.existsSync(globalHome)).toBe(false);
+  });
+
+  test("reads reject orphaned, conflicting and misdirected mappings without repairing them", () => {
+    const globalHome = makeTempPath("agent-memory-mapping-home-");
+    const repoRoot = makeGlobalRepo("agent-memory-mapping-", "mapping");
+    expect(runCli(repoRoot, globalHome, ["compile"]).status).toBe(0);
+    const registryPath = path.join(globalHome, "registry.json");
+    const original = fs.readFileSync(registryPath, "utf8");
+    for (const problem of ["orphan", "identity", "root", "path"]) {
+      const registry = JSON.parse(original);
+      const memory = registry.memories.mapping;
+      const fingerprint = Object.keys(memory.checkouts)[0];
+      const checkout = memory.checkouts[fingerprint];
+      if (problem === "orphan") delete memory.checkouts[fingerprint];
+      if (problem === "identity") memory.repository_identity = "remote:github.com/example/other";
+      if (problem === "root") checkout.repo_root = path.join(repoRoot, "missing");
+      if (problem === "path") checkout.database_path = path.join(globalHome, "other.sqlite");
+      const changed = JSON.stringify(registry);
+      fs.writeFileSync(registryPath, changed);
+      for (const args of [["query", "oauth"], ["context", "--task", "oauth", "--format-version", "2", "--json"]]) {
+        const read = runCli(repoRoot, globalHome, args);
+        expect(read.status).not.toBe(0);
+        expect(read.stdout).not.toContain("auth.student_oauth.uid_is_tenant_scoped");
+      }
+      expect(fs.readFileSync(registryPath, "utf8")).toBe(changed);
+    }
+  });
+
+  test.skipIf(typeof process.getuid !== "function")("reads require private SQLite files including sidecars", () => {
+    const globalHome = makeTempPath("agent-memory-permissions-home-");
+    const repoRoot = makeGlobalRepo("agent-memory-permissions-", "permissions");
+    const compile = runCli(repoRoot, globalHome, ["compile", "--json"]);
+    expect(compile.status).toBe(0);
+    const database = JSON.parse(compile.stdout).databasePath;
+    for (const suffix of ["", "-wal", "-shm", "-journal"]) {
+      const file = database + suffix;
+      if (suffix) fs.writeFileSync(file, "");
+      fs.chmodSync(file, 0o644);
+      const read = runCli(repoRoot, globalHome, ["query", "oauth"]);
+      expect(read.status).not.toBe(0);
+      expect(read.stderr).toContain("database artifact permissions are too broad");
+      expect(fs.statSync(file).mode & 0o777).toBe(0o644);
+      if (suffix) fs.unlinkSync(file);
+      else fs.chmodSync(file, 0o600);
+    }
   });
 
   test("reports global config hash, git commit, and file freshness without treating them as identity failures", () => {

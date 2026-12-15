@@ -254,7 +254,9 @@ function renderContext(context: AgentContext): string {
 
   lines.push("", "## Matched Claims");
 
-  if (context.baselineFallback) {
+  const baselineIds = new Set(context.baselineClaimIds);
+  const allBaseline = context.baselineFallback && baselineIds.size === context.matchedClaims.length;
+  if (allBaseline) {
     lines.push("", "No claims matched this task or these files. Showing baseline claims, most severe first; they may not apply.");
   }
 
@@ -267,7 +269,8 @@ function renderContext(context: AgentContext): string {
         continue;
       }
 
-      lines.push("", `### ${claim.id}`, "", `Type: ${claim.type}`, `System: ${claim.system}`, `Status: ${claim.status}`, `Severity: ${claim.severity}`, ...provenanceLines(claim), "", claim.claim);
+      const label = !allBaseline && baselineIds.has(claim.id) ? " (baseline)" : "";
+      lines.push("", `### ${claim.id}${label}`, "", `Type: ${claim.type}`, `System: ${claim.system}`, `Status: ${claim.status}`, `Severity: ${claim.severity}`, ...provenanceLines(claim), "", claim.claim);
     }
   }
 

@@ -65,9 +65,8 @@ export interface ResolveConfiguredDatabaseLocationOptions {
   now?: Date;
   /**
    * Record this checkout in the global registry and create its database directory.
-   * Only compilation registers. Reads derive the same path without writing global
-   * state, taking the registry lock, or running Git; the database's recorded
-   * provenance is still checked when it is opened.
+   * Only compilation registers. Reads validate the mapping without writing global
+   * state or taking the registry lock, then check provenance when opening the cache.
    */
   register?: boolean;
 }
@@ -94,7 +93,10 @@ export function resolveConfiguredDatabaseLocation(
       config,
       repoRoot: repo.root,
       globalLocation: {
-        databasePath: resolveGlobalDatabasePathForRead(globalHome, memoryKey, checkoutFingerprint),
+        databasePath: resolveGlobalDatabasePathForRead(globalHome, memoryKey, checkoutFingerprint, {
+          repoRoot: repo.root,
+          repositoryIdentity
+        }),
         checkoutFingerprint,
         repositoryIdentity
       }

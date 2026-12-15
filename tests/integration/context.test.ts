@@ -108,6 +108,17 @@ describe("context command", () => {
     expect(matched.matchedRecipes.map((recipe: { id: string }) => recipe.id)).toContain("recipe.auth.modify_student_oauth");
   });
 
+  test("an unmatched task does not label explicit recipe requirements as baseline", async () => {
+    const cwd = await compiledMockApp();
+    const args = ["context", "--task", "zzqx", "--recipe", "recipe.auth.modify_student_oauth", "--format-version", "1"];
+    const result = await dispatch(args, { cwd });
+    expect(result.stdout).toContain("### auth.student_oauth.uid_is_tenant_scoped");
+    expect(result.stdout).not.toContain("baseline");
+    const json = JSON.parse((await dispatch([...args, "--json"], { cwd })).stdout);
+    expect(json.baselineFallback).toBe(false);
+    expect(json.baselineClaimIds).toEqual([]);
+  });
+
   test("claims a selected recipe requires are task context, not baseline, and are not crowded out", async () => {
     const cwd = copyFixture(mockApp);
     for (const index of [1, 2, 3]) {
@@ -119,14 +130,18 @@ describe("context command", () => {
     }
     expect((await dispatch(["compile"], { cwd })).exitCode).toBe(0);
 
-    const json = JSON.parse(
-      (await dispatch(["context", "--task", "zzqx unrelated topic", "--recipe", "recipe.auth.modify_student_oauth", "--budget", "small", "--format-version", "1", "--json"], { cwd })).stdout
-    );
+    const args = ["context", "--task", "zzqx unrelated topic", "--recipe", "recipe.auth.modify_student_oauth", "--budget", "small", "--format-version", "1"];
+    const json = JSON.parse((await dispatch([...args, "--json"], { cwd })).stdout);
+    const human = (await dispatch(args, { cwd })).stdout;
     const matchedIds = json.matchedClaims.map((claim: { id: string }) => claim.id);
 
     expect(json.baselineFallback).toBe(true);
     expect(matchedIds).toEqual(expect.arrayContaining(["auth.student_oauth.uid_is_tenant_scoped", "tenancy.current_tenant.required_for_student_auth"]));
     expect(matchedIds).toHaveLength(3);
+    expect(json.baselineClaimIds).toEqual(["aaa.filler.claim_1"]);
+    expect(human).not.toContain("Showing baseline claims");
+    expect(human).toContain("### aaa.filler.claim_1 (baseline)");
+    expect(human).not.toContain("uid_is_tenant_scoped (baseline)");
     // The required claims keep their related claims and files.
     expect(json.relatedClaims.length).toBeGreaterThan(0);
     expect(json.relevantFiles).toEqual(expect.arrayContaining(["src/auth.js"]));
@@ -172,6 +187,7 @@ describe("context command", () => {
       expect(json.relatedClaims.map((item: { relation: { strength: number } }) => item.relation.strength)).toEqual([95, 90]);
       expect(json.relevantFiles).toContain("src/audit.js");
       expect(json.verificationSteps).toContain("verify-audit");
+      expect(json.baselineClaimIds).toEqual([]);
     }
   });
 

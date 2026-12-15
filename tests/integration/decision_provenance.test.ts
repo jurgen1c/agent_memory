@@ -88,6 +88,7 @@ decided_by: ""
 evidence:
   - { type: slack, ref: C123 }
   - { type: ticket }
+  - { type: ticket, ref: BILL-412, ntoe: sign-off }
 verification:
   - bun test`)
     );
@@ -99,6 +100,7 @@ verification:
     expect(result.stdout).toContain("claim.evidence.invalid");
     expect(result.stdout).toContain("evidence[0]: evidence entries need a type");
     expect(result.stdout).toContain("evidence[1]: evidence entries need a type");
+    expect(result.stdout).toContain("evidence[2]: Unknown evidence field: ntoe");
   });
 
   test("shows provenance in show and context output", async () => {

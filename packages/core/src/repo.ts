@@ -41,10 +41,10 @@ export function resolveRepoOutputPath(repoRoot: string, targetPath: string): str
   }
 
   try {
-    return resolveContainedPath(repoRoot, targetPath).absolutePath;
+    return resolveContainedPath(repoRoot, targetPath, { rejectFinalSymlink: true }).absolutePath;
   } catch (error) {
     if (!(error instanceof PathContainmentError)) throw error;
-    const throughSymlink = error.reason === "symlink_escape";
+    const throughSymlink = error.reason === "symlink_escape" || error.reason === "final_symlink";
     throw new AgentMemoryError(
       throughSymlink
         ? `Relative output path escapes repository root through a symlink: ${targetPath}`

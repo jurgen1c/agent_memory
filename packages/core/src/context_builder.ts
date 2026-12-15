@@ -37,8 +37,9 @@ export interface AgentContext {
   depth: number;
   criticalRules: ContextClaim[];
   matchedClaims: ContextClaim[];
-  /** True when nothing matched the task or files and matchedClaims holds baseline claims instead. */
+  /** True when at least one returned claim is present only as baseline context. */
   baselineFallback: boolean;
+  baselineClaimIds: string[];
   relatedClaims: ContextRelatedClaim[];
   planStage?: ContextPlanStage;
   relevantFiles: string[];
@@ -206,6 +207,10 @@ export async function buildContext(options: BuildContextOptions): Promise<AgentC
     const relatedContext = related.map((item) => item.claim);
     const allClaims = uniqueClaims([...criticalRules, ...matched, ...relatedContext]);
     const taskContextClaims = uniqueClaims([...criticalRules, ...taskClaims, ...relatedContext]);
+    // Budgeting can drop fallback candidates, and graph expansion can make a
+    // baseline claim relevant even when it did not match the task directly.
+    const taskContextIds = new Set(taskContextClaims.map((claim) => claim.id));
+    const baselineClaimIds = matched.map((claim) => claim.id).filter((id) => !taskContextIds.has(id));
     const profileResult = opened.contextDefaults.include_profile_traits
       ? selectProfileTraits(opened.database, {
           task: options.task,
@@ -239,7 +244,8 @@ export async function buildContext(options: BuildContextOptions): Promise<AgentC
       depth,
       criticalRules,
       matchedClaims: matched,
-      baselineFallback: ranked.fallback,
+      baselineFallback: baselineClaimIds.length > 0,
+      baselineClaimIds,
       relatedClaims: related,
       planStage: planContext ? toContextPlanStage(planContext.planId, planContext.stage) : undefined,
       relevantFiles: collectRelevantFiles(taskContextClaims, matchedRecipes, uniqueChangedFiles),

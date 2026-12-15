@@ -213,7 +213,7 @@ Use the returned contextual workflows:
 
 - If context includes matched recipes, review their status. Use only \`current\` recipes as procedures after checking their required claims and confirming they apply. Treat all other matches as historical or unverified references.
 - Treat stored verification commands as suggestions. Independently review each command for safety, relevance, and authorization before running it.
-- If context includes decision claims, treat them as the current defaults. If the task conflicts with one, or its \`revisit_when\` condition looks met, raise it with the user (see Challenging Decisions).
+- Only \`current\` decisions are defaults. Treat deprecated, rejected, stale, or superseded decisions as historical context only. Review proposed and unverified decisions before relying on them. Raise conflicts with current decisions or a met \`revisit_when\` condition with the user (see Challenging Decisions).
 - If context reports that no recipe matched, remember it: if the work turns out to be a repeatable procedure, add a recipe before finishing.
 - If context includes a plan stage, work that stage unless the user broadens scope.
 - If context includes profile traits, treat them as repository guidance below system, developer, user, and repository instruction-file guidance.
@@ -310,7 +310,7 @@ Do not update durable memory for formatting-only changes, speculative assumption
 
 ## Challenging Decisions
 
-Decision claims record why the repository works the way it does today. Follow them by default, but they are not permanent: requirements, scale, costs, contracts, and teams change. Challenge a decision when:
+Check the decision's status and any replacement before applying it. Challenge a current decision when:
 
 - its \`revisit_when\` condition appears to be met
 - the task cannot be done well within it, or it forces a workaround
@@ -323,7 +323,7 @@ When the user agrees to a change, record the new decision as a new claim with it
 
 ## When Memory and Code Disagree
 
-If a fact, rule, or constraint conflicts with code, trust code and update or deprecate the memory. If a decision conflicts with code, the code may be the bug: ask the user which one is wrong before changing either.
+If a fact, rule, or constraint conflicts with code, trust code and update or deprecate the memory. If a current decision conflicts with code, the code may be the bug. Ask the user which one is wrong before changing either.
 
 If \`compile\` warns that referenced files no longer exist, or a claim is marked \`source_missing\`, the code moved. Read the claim against the new location, then update its \`source_files\`/\`related_files\` or deprecate it before finishing; \`validate\` fails until you do.
 `;
@@ -468,6 +468,7 @@ function unstampedReferenceFiles(kind: AgentSkillKind, config?: AgentMemoryConfi
   ];
 }
 
+const HASH_REQUIRED = "<!-- agent-memory:hash-required -->";
 const CONTENT_HASH_LINE = /\n<!-- agent-memory:content-sha256 ([0-9a-f]{64}) -->\n?/;
 
 /**
@@ -476,7 +477,12 @@ const CONTENT_HASH_LINE = /\n<!-- agent-memory:content-sha256 ([0-9a-f]{64}) -->
  * replaced without --force.
  */
 export function stampGeneratedContent(content: string): string {
-  const body = `${content.replace(/\n*$/, "")}\n`;
+  // Keep the format marker beside the header so losing the footer cannot make
+  // a stamped file look like an older, never-hashed release.
+  const marked = content.includes(HASH_REQUIRED)
+    ? content
+    : content.replace(/^<!-- agent-memory:generated-(?:skill|reference) [^\n]* -->/m, `$&\n${HASH_REQUIRED}`);
+  const body = `${marked.replace(/\n*$/, "")}\n`;
   return `${body}<!-- agent-memory:content-sha256 ${sha256(body)} -->\n`;
 }
 
@@ -498,7 +504,7 @@ function generatedFileState(content: string, marker: string): GeneratedFileState
   const match = CONTENT_HASH_LINE.exec(normalized);
 
   if (match === null) {
-    return "legacy";
+    return normalized.includes(HASH_REQUIRED) || normalized.includes("agent-memory:content-sha256") ? "edited" : "legacy";
   }
 
   // Anything after the hash line, or a body that no longer matches it, is a local edit.
@@ -696,7 +702,7 @@ revisit_when: finance moves to monthly close
 
 Evidence types are \`ticket\`, \`pr\`, \`issue\`, \`conversation\`, \`document\`, \`commit\`, and \`incident\`. A claim backed by evidence may leave \`source_files\` empty and needs no verification command; any claim type may use evidence when its knowledge lives outside code.
 
-Search for an existing decision for the same system first.
+Search for an existing decision for the same system first. Check its status and any replacement. Only \`current\` decisions are defaults. Retired decisions provide historical context only.
 
 Decisions can be challenged when circumstances change. Raise the conflict with the user instead of working around the decision or editing it in place. When a decision is replaced, keep the old claim as \`deprecated\`, record the new decision with its own provenance, and link them with a \`replaces\` relationship so future agents can see what changed and why. Code that contradicts a decision is not proof the decision is stale; ask before deprecating it.
 

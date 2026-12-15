@@ -23,6 +23,16 @@ describe("claim quality signals", () => {
     expect(codes(claim({ type: "decision", body: "## Rationale\n\nFinance needs weekly batches.\n", sourceFiles: ["src/a.ts", "src/b.ts"] }))).not.toContain("RATIONALE_MISSING");
   });
 
+  test("Setext rationale headings contribute no text to missing or boilerplate checks", () => {
+    expect(claimRationale({ body: "Rationale\n=========\n" })).toBeNull();
+    expect(claimRationale({ body: "Rationale\n---------\n\nTODO: explain.\n\n## Evidence\nA ticket." })).toBeNull();
+    const headings = ["## Rationale", "Rationale\n=====", "Why It Matters\n-----"];
+    const claims = headings.map((heading, index) => claim({ id: `auth.reason_${index}`, body: `${heading}\n\nKeeps tenants apart.\n` }));
+    for (const signals of repositoryQualitySignals(claims)) {
+      expect(signals.map((signal) => signal.code)).toContain("RATIONALE_BOILERPLATE");
+    }
+  });
+
   test("flags claim statements over the word limit", () => {
     const long = Array.from({ length: CLAIM_WORD_LIMIT + 1 }, () => "word").join(" ");
     expect(codes(claim({ claim: long }))).toContain("CLAIM_TOO_LONG");
