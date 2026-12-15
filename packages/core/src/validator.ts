@@ -14,6 +14,10 @@ import { parseYaml } from "./yaml";
 import { CLAIM_TYPES } from "./templates";
 import { claimProvenanceIssues, hasClaimEvidence } from "./claim_provenance";
 
+// Bump when stricter rules invalidate previously compiled canonical content,
+// even if the SQLite schema is unchanged.
+export const VALIDATION_REVISION = "1";
+
 type ValidationSeverity = "error" | "warning";
 
 export interface ValidationIssue {

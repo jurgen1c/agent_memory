@@ -215,11 +215,11 @@ export async function buildContext(options: BuildContextOptions): Promise<AgentC
       ? selectProfileTraits(opened.database, {
           task: options.task,
           changedFiles: uniqueChangedFiles,
-          systems: Array.from(new Set(allClaims.map((claim) => claim.system))),
+          systems: Array.from(new Set(taskContextClaims.map((claim) => claim.system))),
           recipeIds: matchedRecipes.map((recipe) => recipe.id),
           planId: planContext?.planId ?? options.planId,
           stageId: planContext?.stage.id ?? options.stageId,
-          claimTypes: Array.from(new Set(allClaims.map((claim) => claim.type))),
+          claimTypes: Array.from(new Set(taskContextClaims.map((claim) => claim.type))),
           profileAlias: options.profileAlias,
           traitIds: explicitProfileTraitIds,
           limit: Math.min(opened.contextDefaults.profile_trait_limit, limits.profiles),

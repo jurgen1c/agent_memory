@@ -1,10 +1,12 @@
 import { describe, expect, test } from "bun:test";
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import { dispatch } from "../../packages/cli/src/router";
 import { loadConfig } from "../../packages/core/src/config";
 import { wrapperTemplate } from "../../packages/core/src/init";
+import { useTemporaryDirectories } from "./temporary_directories";
+
+const makeTempDirectory = useTemporaryDirectories();
 
 describe("upgrade command", () => {
   test("dry-runs support file updates without writing files", async () => {
@@ -93,7 +95,7 @@ describe("upgrade command", () => {
     const repoRoot = makeRepo(oldConfig());
     const migrationDir = path.join(repoRoot, ".codex/skills/repo-memory-migration");
     fs.mkdirSync(path.join(migrationDir, "references"), { recursive: true });
-    fs.writeFileSync(path.join(migrationDir, "SKILL.md"), oldGeneratedSkill().replace("repo-memory -->", "repo-memory-migration -->"));
+    fs.writeFileSync(path.join(migrationDir, "SKILL.md"), oldMigrationSkill());
     fs.writeFileSync(path.join(migrationDir, "references/reviewing-drafts.md"), "<!-- agent-memory:generated-reference repo-memory-migration/reviewing-drafts.md -->\nold\n");
 
     const dryRun = await dispatch(["upgrade"], { cwd: repoRoot });
@@ -144,13 +146,75 @@ describe("upgrade command", () => {
     expect(fs.readFileSync(path.join(cwd, "team/SKILL.md"), "utf8")).toContain("# Repo Memory Skill");
   });
 
+  test("disabled repository skills reserve their targets through directory aliases", async () => {
+    const cwd = makeRepo(oldConfig().replace("docs/agent-memory/AGENT_SKILL.md", "aliased/SKILL.md"));
+    fs.mkdirSync(path.join(cwd, "team"));
+    fs.symlinkSync("team", path.join(cwd, "aliased"), "dir");
+    expect((await dispatch(["install-skill", "--agent", "generic"], { cwd })).exitCode).toBe(0);
+    const file = path.join(cwd, "team/SKILL.md");
+    const original = fs.readFileSync(file, "utf8");
+    await expect(dispatch(["install-skill", "--agent", "codex", "--kind", "migration", "--path", "team/SKILL.md"], { cwd }))
+      .rejects.toThrow("configured as a repository skill");
+    expect(fs.readFileSync(file, "utf8")).toBe(original);
+    expect(fs.existsSync(path.join(cwd, "team/references"))).toBe(false);
+  });
+
+  test.each([
+    ["generic", ".codex", "# Repository Memory Migration Instructions"],
+    ["codex", "docs/agent-memory", "# Repo Memory Migration Skill"]
+  ])("preserves a %s migration skill in another agent's default location", async (agent, location, heading) => {
+    const cwd = makeRepo(oldConfigWithBothAgentsEnabled());
+    const args = ["install-skill", "--agent", agent, "--kind", "migration", "--location", location];
+    expect((await dispatch(args, { cwd })).exitCode).toBe(0);
+    const directory = path.join(cwd, location, "skills/repo-memory-migration");
+    const file = path.join(directory, "SKILL.md");
+    const reference = path.join(directory, "references/system-maps.md");
+    if (agent === "codex") fs.unlinkSync(reference);
+
+    // Upgrade installs the wrapper, so the migration commands need a real refresh.
+    expect((await dispatch(["upgrade", "--write"], { cwd })).exitCode).toBe(0);
+    const refreshed = fs.readFileSync(file, "utf8");
+    expect(refreshed).toContain(heading);
+    expect(refreshed).toContain("bin/memory migrate-docs");
+    expect(fs.existsSync(reference)).toBe(agent === "codex");
+    expect((await dispatch(["upgrade", "--write"], { cwd })).stdout).not.toContain("refreshed migration skill");
+    expect((await dispatch(args, { cwd })).exitCode).toBe(0);
+    expect(fs.readFileSync(file, "utf8")).toBe(refreshed);
+  });
+
+  test("does not refresh a disabled agent's migration skill at an enabled agent's location", async () => {
+    const cwd = makeRepo(oldConfig());
+    const args = ["install-skill", "--agent", "generic", "--kind", "migration", "--location", ".codex"];
+    expect((await dispatch(args, { cwd })).exitCode).toBe(0);
+    const directory = path.join(cwd, ".codex/skills/repo-memory-migration");
+    const file = path.join(directory, "SKILL.md");
+    const original = fs.readFileSync(file, "utf8");
+    const result = await dispatch(["upgrade", "--write"], { cwd });
+    expect(result.stdout).toContain("repo-memory-migration/SKILL.md (generic skill disabled in config)");
+    expect(fs.readFileSync(file, "utf8")).toBe(original);
+    expect(fs.existsSync(path.join(directory, "references"))).toBe(false);
+  });
+
+  test("skips migration files with an unrecognized agent header", async () => {
+    const cwd = makeRepo(oldConfigWithBothAgentsEnabled());
+    const directory = path.join(cwd, ".codex/skills/repo-memory-migration");
+    fs.mkdirSync(directory, { recursive: true });
+    const content = "<!-- agent-memory:generated-skill repo-memory-migration -->\n# Unknown instructions\n";
+    const file = path.join(directory, "SKILL.md");
+    fs.writeFileSync(file, content);
+    const result = await dispatch(["upgrade", "--write"], { cwd });
+    expect(result.stdout).toContain("unknown migration agent");
+    expect(fs.readFileSync(file, "utf8")).toBe(content);
+    expect(fs.existsSync(path.join(directory, "references"))).toBe(false);
+  });
+
   test("refreshes a generic migration skill at its install location", async () => {
-    const repoRoot = fs.mkdtempSync(path.join(os.tmpdir(), "agent-memory-generic-migration-"));
+    const repoRoot = makeTempDirectory("agent-memory-generic-migration-");
     expect((await dispatch(["init", "--yes", "--agent", "generic"], { cwd: repoRoot })).exitCode).toBe(0);
     expect((await dispatch(["install-skill", "--agent", "generic", "--kind", "migration"], { cwd: repoRoot })).exitCode).toBe(0);
     const migrationPath = path.join(repoRoot, "docs/agent-memory/skills/repo-memory-migration/SKILL.md");
     const current = fs.readFileSync(migrationPath, "utf8");
-    fs.writeFileSync(migrationPath, oldGeneratedSkill().replace("repo-memory -->", "repo-memory-migration -->"));
+    fs.writeFileSync(migrationPath, oldMigrationSkill("Repository Memory Migration Instructions"));
 
     const result = await dispatch(["upgrade", "--write"], { cwd: repoRoot });
     expect(result.stdout).toContain("docs/agent-memory/skills/repo-memory-migration/SKILL.md (refreshed migration skill)");
@@ -158,13 +222,13 @@ describe("upgrade command", () => {
   });
 
   test("a checkout named repo-memory cannot upgrade a neighboring migration skill", async () => {
-    const parent = fs.mkdtempSync(path.join(os.tmpdir(), "agent-memory-siblings-"));
+    const parent = makeTempDirectory("agent-memory-siblings-");
     const cwd = path.join(parent, "repo-memory");
     const outside = path.join(parent, "repo-memory-migration");
     fs.mkdirSync(cwd);
     fs.mkdirSync(outside);
     fs.writeFileSync(path.join(cwd, "agent-memory.config.yaml"), oldConfig().replace(".codex/skills/repo-memory/SKILL.md", "SKILL.md"));
-    const planted = oldGeneratedSkill().replace("repo-memory -->", "repo-memory-migration -->");
+    const planted = oldMigrationSkill();
     fs.writeFileSync(path.join(outside, "SKILL.md"), planted);
 
     const result = await dispatch(["upgrade", "--write"], { cwd });
@@ -176,8 +240,8 @@ describe("upgrade command", () => {
 
   test("does not follow a migration skill directory that is a symlink out of the repository", async () => {
     const repoRoot = makeRepo(oldConfig());
-    const outside = fs.mkdtempSync(path.join(os.tmpdir(), "agent-memory-outside-"));
-    const planted = oldGeneratedSkill().replace("repo-memory -->", "repo-memory-migration -->");
+    const outside = makeTempDirectory("agent-memory-outside-");
+    const planted = oldMigrationSkill();
     fs.writeFileSync(path.join(outside, "SKILL.md"), planted);
     fs.mkdirSync(path.join(repoRoot, ".codex/skills"), { recursive: true });
     fs.symlinkSync(outside, path.join(repoRoot, ".codex/skills/repo-memory-migration"));
@@ -270,7 +334,7 @@ agent_instructions:
   });
 
   test("skips absolute memory scaffold paths outside the repository", async () => {
-    const outsideRoot = fs.mkdtempSync(path.join(os.tmpdir(), "agent-memory-outside-memory-"));
+    const outsideRoot = makeTempDirectory("agent-memory-outside-memory-");
     const repoRoot = makeRepo(oldConfig().replace("memory_root: memory", `memory_root: ${outsideRoot}`));
 
     const result = await dispatch(["upgrade", "--write"], { cwd: repoRoot });
@@ -707,7 +771,7 @@ This repository uses \`agent-memory\`, but this file is hand-maintained.
   });
 
   test("can refresh configured absolute skill paths", async () => {
-    const skillRoot = fs.mkdtempSync(path.join(os.tmpdir(), "agent-memory-absolute-skill-"));
+    const skillRoot = makeTempDirectory("agent-memory-absolute-skill-");
     const skillPath = path.join(skillRoot, "SKILL.md");
     const repoRoot = makeRepo(
       oldConfig().replace("path: .codex/skills/repo-memory/SKILL.md", `path: ${skillPath}`)
@@ -723,7 +787,7 @@ This repository uses \`agent-memory\`, but this file is hand-maintained.
 });
 
 function makeRepo(config: string): string {
-  const repoRoot = fs.mkdtempSync(path.join(os.tmpdir(), "agent-memory-upgrade-"));
+  const repoRoot = makeTempDirectory("agent-memory-upgrade-");
   fs.writeFileSync(path.join(repoRoot, "agent-memory.config.yaml"), config.trimStart());
   return repoRoot;
 }
@@ -779,6 +843,14 @@ Keep local instructions.
 <!-- agent-memory:start -->
 ## Old managed text
 <!-- agent-memory:end -->
+`;
+}
+
+function oldMigrationSkill(title = "Repo Memory Migration Skill"): string {
+  return `<!-- agent-memory:generated-skill repo-memory-migration -->
+# ${title}
+
+Old migration commands
 `;
 }
 

@@ -10,7 +10,7 @@ import { canonicalRepositoryRoot } from "./registry";
 import { openSqliteDatabase, type SqliteDatabase } from "./sqlite";
 import type { ContextOutputClaim, ContextOutputData, ContextOutputEdge, ContextOutputErrorCode } from "./context_output_types";
 import type { LoadedConfig } from "./types";
-import { checkClaimReference, checkRepoReference, isRetiredClaimStatus, type ClaimReferenceState } from "./validator";
+import { checkClaimReference, checkRepoReference, isRetiredClaimStatus, VALIDATION_REVISION, type ClaimReferenceState } from "./validator";
 
 export class RetrievalV2Error extends Error {
   constructor(readonly code: ContextOutputErrorCode, message: string) { super(message); }
@@ -36,10 +36,10 @@ export async function readRetrievalCache(cwd?: string): Promise<RetrievalCache> 
     if (metadata.get("schema_version") !== "2") throw new RetrievalV2Error("CACHE_SCHEMA_UNSUPPORTED", "Schema 2 is required. Run agent-memory compile; rollback requires recompilation with the prior package.");
     try { assertGlobalDatabaseProvenance(database, location, loaded); }
     catch { throw new RetrievalV2Error("CACHE_STALE", "Cache provenance differs from this checkout. Run agent-memory compile."); }
+    if (metadata.get("validation_revision") !== VALIDATION_REVISION) throw new RetrievalV2Error("CACHE_STALE", "Cache was not compiled with the current validation rules. Run agent-memory compile.");
     if (canonicalRepositoryRoot(loaded.repo.root) !== metadata.get("repo_root") || metadata.get("canonical_content_hash") !== canonicalContentDigest(loaded)) throw new RetrievalV2Error("CACHE_STALE", "Canonical memory or checkout changed. Run agent-memory compile.");
-    // Compile validated this exact canonical content (the digest above proves it is
-    // unchanged), so reads skip full revalidation. Files renamed since then mark the
-    // affected claims as source_missing instead of failing every retrieval.
+    // Compile validated this content under the current rules. Recheck only
+    // filesystem-dependent references, allowing missing sources as drift.
     const claims = hydrateClaims(database, loaded);
     const edges = database.all<ContextOutputEdge>(`SELECT source_claim_id AS sourceClaimId, target_claim_id AS targetClaimId, relation, origin, strength FROM claim_relations WHERE origin IN ('explicit', 'inferred') ORDER BY strength DESC, source_claim_id, target_claim_id, relation, origin`);
     const indexes: RetrievalCache["indexes"] = database.all<{ metadata_json: string }>("SELECT metadata_json FROM indexes ORDER BY id").map(row => JSON.parse(row.metadata_json));

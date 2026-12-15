@@ -69,7 +69,7 @@ export function configuredRepoSkillTargets(repoRoot: string, config: AgentMemory
   const targets = new Set<string>();
   for (const skill of Object.values(config.agent_skills)) {
     targets.add(path.resolve(repoRoot, skill.path));
-    if (!skill.enabled) continue;
+    // Explicit installs are allowed even for disabled agents.
     try {
       targets.add(canonicalTargetIdentity(resolveRepoOutputPath(repoRoot, skill.path)));
     } catch (error) {
@@ -353,8 +353,26 @@ If \`compile\` warns that referenced files no longer exist, or a claim is marked
 `;
 }
 
+const MIGRATION_TITLES = {
+  codex: "Repo Memory Migration Skill",
+  generic: "Repository Memory Migration Instructions"
+};
+
+/** The generated heading identifies the agent even for pre-hash installations. */
+export function installedMigrationAgent(content: string): AgentTarget | undefined {
+  const lines = toLf(content).split("\n");
+  const marker = lines.indexOf(generatedSkillHeader("repo-memory-migration"));
+  if (marker < 0) return undefined;
+  // Only Codex adds frontmatter. Ignore markers embedded in unrelated documents.
+  if (marker > 0 && (lines[0] !== "---" || lines[1] !== "name: repo-memory-migration")) return undefined;
+  const heading = lines[marker + 1] === HASH_REQUIRED ? lines[marker + 2] : lines[marker + 1];
+  if (heading === `# ${MIGRATION_TITLES.codex}`) return "codex";
+  if (marker === 0 && heading === `# ${MIGRATION_TITLES.generic}`) return "generic";
+  return undefined;
+}
+
 function renderMigrationSkill(options: RenderAgentSkillOptions): string {
-  const title = options.agent === "codex" ? "Repo Memory Migration Skill" : "Repository Memory Migration Instructions";
+  const title = MIGRATION_TITLES[options.agent];
   const memoryRoot = trimTrailingSlash(options.config.memory_root);
   const generatedDatabase = options.config.database_scope === "global"
     ? "Generated SQLite is a user-local global cache resolved at runtime from `memory_key` and checkout identity."

@@ -1,9 +1,10 @@
 import { describe, expect, test } from "bun:test";
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import { dispatch } from "../../packages/cli/src/router";
+import { useTemporaryDirectories } from "./temporary_directories";
 
+const makeTempDirectory = useTemporaryDirectories();
 const repoRoot = path.resolve(".");
 const mockApp = path.join(repoRoot, "examples/mock-app");
 const decisionPath = "docs/agent-memory/claims/billing/invoices_close_weekly.md";
@@ -296,7 +297,7 @@ function writeFile(cwd: string, relativePath: string, content: string): void {
 }
 
 function copyFixture(source: string): string {
-  const target = fs.mkdtempSync(path.join(os.tmpdir(), "agent-memory-provenance-"));
+  const target = makeTempDirectory("agent-memory-provenance-");
   fs.cpSync(source, target, { recursive: true });
   return target;
 }

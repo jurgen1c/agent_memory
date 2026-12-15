@@ -68,12 +68,15 @@ tables retain their shape; body/section/token side tables and
 shared integration seam for subsequent audit/adoption cache health, alongside
 existing config/inventory/provenance metadata. It includes config bytes and sorted,
 length-delimited canonical paths/content, never source execution or unrelated repos.
-Retrieval checks schema, selected-checkout provenance, canonical fingerprint, body
-digests and current source eligibility before returning excerpts.
+Compilation records the validation rules used in `compile_metadata.validation_revision`.
+Retrieval checks that revision, schema, selected-checkout provenance, canonical
+fingerprint, body digests and current source eligibility before returning excerpts.
 
 Missing caches require compile. Schema-1/unknown caches return
-`CACHE_SCHEMA_UNSUPPORTED`; changed canonical content/config/checkout returns
-`CACHE_STALE`. Both require recompilation in the selected checkout. No read command
+`CACHE_SCHEMA_UNSUPPORTED`. A missing or mismatched validation revision returns
+`CACHE_STALE` even if the canonical files are unchanged. Changes to canonical
+content, configuration or checkout also return `CACHE_STALE`. Run
+`agent-memory compile` in the selected checkout to rebuild the cache. No read command
 silently recompiles. Global caches retain checkout-specific identities and private
 permissions; another consumer's cache is untouched. For rollback, pin the prior
 package and recompile its disposable selected cache from unchanged canonical files.

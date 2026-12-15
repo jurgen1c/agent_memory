@@ -13,7 +13,7 @@ import { runGit } from "./git";
 import { loadMemory, type LoadedMemory, type MemoryClaim, type MemoryGraphEdge, type MemoryPlanTemplate, type MemoryProfileTrait } from "./memory";
 import { canonicalRepositoryRoot } from "./registry";
 import { openSqliteDatabase, type SqliteDatabase } from "./sqlite";
-import { isSourceDriftIssue, validateRepository, type ValidationResult } from "./validator";
+import { isSourceDriftIssue, VALIDATION_REVISION, validateRepository, type ValidationResult } from "./validator";
 import { PACKAGE_VERSION } from "./version";
 
 export interface CompileOptions {
@@ -701,6 +701,7 @@ function insertMetadata(
   const canonicalFileInventory = canonicalMemoryFileInventory(memoryRoot, memory.loadedConfig.config);
   const metadata: Record<string, string> = {
     schema_version: "2",
+    validation_revision: VALIDATION_REVISION,
     canonical_content_hash: contentDigest,
     package_version: PACKAGE_VERSION,
     git_commit: currentGitCommit(repoRoot),

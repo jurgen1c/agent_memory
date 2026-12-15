@@ -9,7 +9,7 @@ import {
 } from "./database";
 import { canonicalMemoryFileInventory, discoverCanonicalMemoryFiles, resolveConfiguredPath } from "./files";
 import { runGit } from "./git";
-import { checkClaimReference, RETIRED_CLAIM_STATUSES } from "./validator";
+import { checkClaimReference, RETIRED_CLAIM_STATUSES, VALIDATION_REVISION } from "./validator";
 import type { ClaimSourcePolicy } from "./types";
 import { openSqliteDatabase, type SqliteDatabase } from "./sqlite";
 import { PACKAGE_VERSION } from "./version";
@@ -87,6 +87,12 @@ export async function doctorMemory(options: DoctorOptions = {}): Promise<DoctorR
       checks.push(ok("schema_version", "Database schema version is current."));
     } else {
       checks.push(warn("schema_version", `Expected schema version 2, found ${schemaVersion ?? "missing"}.`, "Run `agent-memory compile`."));
+    }
+
+    if (metadata.get("validation_revision") === VALIDATION_REVISION) {
+      checks.push(ok("validation_revision", "Database was compiled with the current validation rules."));
+    } else {
+      checks.push(warn("validation_revision", "Database validation rules are outdated or unknown.", "Run `agent-memory compile`."));
     }
 
     if (packageVersion === PACKAGE_VERSION) {
