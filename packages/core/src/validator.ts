@@ -9,6 +9,7 @@ import { loadConfig } from "./config";
 import { discoverFiles, pathMatchesPattern, resolveConfiguredPath, toPosix } from "./files";
 import { isFullGitObjectId, repositoryObjectIdLength } from "./git";
 import { parseMarkdownFile, extractMarkdownSection } from "./markdown";
+import { resolveReferenceTarget } from "./repo";
 import type { AgentMemoryConfig } from "./types";
 import { parseYaml } from "./yaml";
 import { CLAIM_TYPES } from "./templates";
@@ -46,6 +47,10 @@ export function isRetiredClaimStatus(status: string | undefined): boolean {
   return status !== undefined && RETIRED_CLAIM_STATUSES.includes(status);
 }
 
+export function isValidLastVerifiedCommit(value: unknown, objectIdLength?: number): boolean {
+  return value === undefined || value === null || (typeof value === "string" && isFullGitObjectId(value.trim(), objectIdLength));
+}
+
 export type RepoReferenceState = "present" | "missing" | "outside_repo";
 
 /**
@@ -54,13 +59,14 @@ export type RepoReferenceState = "present" | "missing" | "outside_repo";
  * is outside_repo even if the target exists.
  */
 export function checkRepoReference(repoRoot: string, reference: string): RepoReferenceState {
-  const resolved = resolveRepoReference(repoRoot, reference);
-
-  if (resolved === null) {
+  try {
+    const resolved = resolveContainedPath(repoRoot, reference.replaceAll("\\", "/"));
+    if (resolved.absolutePath === resolved.existingAncestorPath) return "present";
+    resolveReferenceTarget(repoRoot, resolved);
+    return "missing";
+  } catch {
     return "outside_repo";
   }
-
-  return fs.existsSync(resolved) ? "present" : "missing";
 }
 
 export type ClaimReferenceState = RepoReferenceState | "policy_denied";
@@ -479,11 +485,7 @@ function validateClaimFields(
 
   const lastVerifiedCommit = claim.raw.last_verified_commit;
 
-  if (
-    lastVerifiedCommit !== undefined &&
-    lastVerifiedCommit !== null &&
-    (typeof lastVerifiedCommit !== "string" || !isFullGitObjectId(lastVerifiedCommit.trim(), pathContext.objectIdLength))
-  ) {
+  if (!isValidLastVerifiedCommit(lastVerifiedCommit, pathContext.objectIdLength)) {
     addError(
       issues,
       "claim.last_verified_commit.invalid",
@@ -1451,14 +1453,14 @@ function validateRepoPathReferences(
   issues: ValidationIssue[]
 ): void {
   for (const reference of references) {
-    const resolved = resolveRepoReference(pathContext.repoRoot, reference);
+    const state = checkRepoReference(pathContext.repoRoot, reference);
 
-    if (resolved === null) {
+    if (state === "outside_repo") {
       addError(issues, `${fieldCode}.outside_repo`, `Referenced path escapes repository root or cannot be validated safely: ${reference}`, relativePath, id);
       continue;
     }
 
-    if (requireExists && !fs.existsSync(resolved)) {
+    if (requireExists && state === "missing") {
       addError(issues, `${fieldCode}.missing`, `Referenced ${referenceLabel(fieldCode)} does not exist: ${reference}`, relativePath, id);
     }
   }
@@ -1478,13 +1480,4 @@ function referenceLabel(fieldCode: string): string {
   }
 
   return "path";
-}
-
-function resolveRepoReference(repoRoot: string, reference: string): string | null {
-  const normalizedReference = reference.replaceAll("\\", "/");
-  try {
-    return resolveContainedPath(repoRoot, normalizedReference).absolutePath;
-  } catch {
-    return null;
-  }
 }

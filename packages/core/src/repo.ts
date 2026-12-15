@@ -5,7 +5,8 @@ import {
   isPathInside,
   nearestExistingAncestor,
   PathContainmentError,
-  resolveContainedPath
+  resolveContainedPath,
+  type ResolvedContainedPath
 } from "@jurgen1c/agent-core/repository";
 import { AgentMemoryError } from "./errors";
 import type { RepoInfo } from "./types";
@@ -35,6 +36,37 @@ export function resolveInsideRepo(repoRoot: string, targetPath: string): string 
   }
 
   return path.resolve(repoRoot, targetPath);
+}
+
+/** Resolve a source reference even when the last file or directory is missing. */
+export function resolveReferenceTarget(repoRoot: string, reference: ResolvedContainedPath): string {
+  const { absolutePath, existingAncestorPath, realExistingAncestorPath, realRootPath } = reference;
+  let realPath = realExistingAncestorPath;
+  if (absolutePath === existingAncestorPath) return realPath;
+
+  // The nearest existing ancestor stops before a dangling link. Walk the
+  // remaining components in filesystem order so links followed by .. resolve
+  // relative to their physical parent. Bound expansion in case of a cycle.
+  const pending = path.relative(existingAncestorPath, absolutePath).split(path.sep).reverse();
+  let links = 0;
+  while (pending.length) {
+    const next = path.resolve(realPath, pending.pop()!);
+    if (!isPathInside(realRootPath, next)) throw new AgentMemoryError(`Reference escapes the repository: ${absolutePath}`);
+    if (!fs.lstatSync(next, { throwIfNoEntry: false })?.isSymbolicLink()) {
+      realPath = next;
+      continue;
+    }
+    if (++links > 40) throw new AgentMemoryError(`Too many symbolic links in reference: ${absolutePath}`);
+    let target = fs.readlinkSync(next);
+    if (path.isAbsolute(target)) {
+      const root = [realRootPath, path.resolve(repoRoot)].find(root => target === root || target.startsWith(root + path.sep));
+      if (!root) throw new AgentMemoryError(`Reference escapes the repository: ${absolutePath}`);
+      realPath = realRootPath;
+      target = target.slice(root.length);
+    }
+    pending.push(...target.split(path.sep).filter(Boolean).reverse());
+  }
+  return realPath;
 }
 
 /** Compare output targets through directory aliases even before the files exist. */
@@ -100,8 +132,9 @@ function normalizeRepoRelative(repoRoot: string, targetPath: string, rejectFinal
   }
 
   try {
-    const absolutePath = resolveContainedPath(repoRoot, portablePath, { rejectFinalSymlink }).absolutePath;
-    const relativePath = path.relative(repoRoot, absolutePath).split(path.sep).join("/");
+    const resolved = resolveContainedPath(repoRoot, portablePath, { rejectFinalSymlink });
+    if (!rejectFinalSymlink) resolveReferenceTarget(repoRoot, resolved);
+    const relativePath = path.relative(repoRoot, resolved.absolutePath).split(path.sep).join("/");
 
     if (relativePath.length === 0) {
       throw new AgentMemoryError(`Path must name a file inside the repository: ${targetPath}`);

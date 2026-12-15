@@ -146,7 +146,8 @@ function renderInstallSkillResult(result: SkillInstallResult): string {
   const keptCustom = result.actions.some(
     (action) => action.status === "skipped" && (action.detail === "custom content requires --force" || action.detail === LEGACY_GENERATED_FILE_DETAIL)
   );
-  const conflict = result.actions.some(action => action.detail === IDENTITY_CONFLICT_DETAIL);
+  const conflict = result.actions.some(action => action.detail === IDENTITY_CONFLICT_DETAIL ||
+    action.detail === "configured repository skill" || action.detail === "not a regular file");
   const outcome = changed ? "partly installed" : "not updated";
   let headline = changed ? "Agent Memory skill installed." : "Agent Memory skill already current; nothing changed.";
   if (conflict) {

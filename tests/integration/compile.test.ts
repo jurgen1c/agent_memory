@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { Database } from "bun:sqlite";
+import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { dispatch, runCli } from "../../packages/cli/src/router";
@@ -437,6 +438,37 @@ stages:
     expect(query.claims).toHaveLength(2);
     expect(query.files.map((file: { value: string }) => file.value)).toEqual(["src/auth.js"]);
     for (const claim of query.claims) expect(claim.associations.relatedFiles).not.toContain("src/tenant.js");
+  });
+
+  test("dangling source links outside the checkout block validation, compilation and cached reads", async () => {
+    const cwd = copyFixture(mockApp);
+    expect((await dispatch(["compile"], { cwd })).exitCode).toBe(0);
+    const file = path.join(cwd, "src/auth.js");
+    const outside = makeTempDirectory("agent-memory-outside-");
+    fs.unlinkSync(file);
+    fs.symlinkSync(path.relative(path.dirname(file), path.join(outside, "missing.js")), file);
+    const validation = await dispatch(["validate"], { cwd });
+    expect(validation.stdout).toContain("claim.source_files.outside_repo");
+    expect(validation.stdout).toContain("index.watched_files.outside_repo");
+    await expect(dispatch(["compile"], { cwd })).rejects.toThrow("Memory validation failed");
+    const result = await dispatch(["context", "--task", "student oauth", "--format-version", "2", "--json"], { cwd });
+    expect(JSON.parse(result.stdout).error?.code).toBe("VALIDATION_FAILED");
+    expect((await dispatch(["doctor"], { cwd })).stdout).toContain("files that resolve outside the repository: src/auth.js");
+  });
+
+  test("v2 rechecks verification IDs when the checkout's Git object format changes", async () => {
+    const cwd = copyFixture(mockApp);
+    const init = (format: string) => spawnSync("git", ["init", "--quiet", `--object-format=${format}`], { cwd });
+    expect(init("sha1").status).toBe(0);
+    const file = path.join(cwd, "docs/agent-memory/claims/auth/student_oauth_uid_is_tenant_scoped.md");
+    fs.writeFileSync(file, fs.readFileSync(file, "utf8").replace("last_verified_commit: null", `last_verified_commit: ${"a".repeat(40)}`));
+    expect((await dispatch(["compile"], { cwd })).exitCode).toBe(0);
+    const show = ["show", "auth.student_oauth.uid_is_tenant_scoped", "--format-version", "2", "--json"];
+    expect((await dispatch(show, { cwd })).exitCode).toBe(0);
+    fs.renameSync(path.join(cwd, ".git"), path.join(cwd, "sha1-backup"));
+    expect(init("sha256").status).toBe(0);
+    expect((await dispatch(["validate"], { cwd })).stdout).toContain("claim.last_verified_commit.invalid");
+    expect(JSON.parse((await dispatch(show, { cwd })).stdout).error?.code).toBe("VALIDATION_FAILED");
   });
 
   test("v2 reads refuse a source file swapped for a symlink that leaves the repository", async () => {

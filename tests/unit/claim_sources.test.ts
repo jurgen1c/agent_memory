@@ -1,8 +1,10 @@
 import { describe, expect, test } from "bun:test";
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import { evaluateClaimSourcePath, renderClaimSourcePolicy } from "../../packages/core/src/claim_sources";
+import { useTemporaryDirectories } from "../integration/temporary_directories";
+
+const makeTempDirectory = useTemporaryDirectories();
 
 describe("claim source policy", () => {
   test("allows every repository path when allow and deny are empty", () => {
@@ -61,7 +63,7 @@ describe("claim source policy", () => {
   });
 
   test("applies allow and deny rules to contained symlink targets", () => {
-    const repoRoot = fs.mkdtempSync(path.join(os.tmpdir(), "agent-memory-claim-policy-"));
+    const repoRoot = makeTempDirectory("agent-memory-claim-policy-");
     fs.mkdirSync(path.join(repoRoot, "src/public"), { recursive: true });
     fs.mkdirSync(path.join(repoRoot, "src/private"), { recursive: true });
     fs.writeFileSync(path.join(repoRoot, "src/private/secret.ts"), "export const secret = true;\n");

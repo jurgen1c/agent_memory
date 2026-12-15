@@ -138,6 +138,48 @@ describe("upgrade command", () => {
     }
   });
 
+  test("migration references cannot overwrite a disabled repository skill through a directory alias", async () => {
+    const cwd = makeRepo(oldConfig().replace("docs/agent-memory/AGENT_SKILL.md", "team/system-maps.md"));
+    const directory = path.join(cwd, ".codex/skills/repo-memory-migration");
+    fs.mkdirSync(directory, { recursive: true });
+    fs.mkdirSync(path.join(cwd, "team"));
+    fs.symlinkSync("../../../team", path.join(directory, "references"), "dir");
+    expect((await dispatch(["install-skill", "--agent", "generic"], { cwd })).exitCode).toBe(0);
+    const target = path.join(cwd, "team/system-maps.md");
+    const original = fs.readFileSync(target, "utf8");
+    fs.writeFileSync(path.join(directory, "SKILL.md"), oldMigrationSkill());
+    for (const args of [
+      ["upgrade", "--force"],
+      ["upgrade", "--write", "--force"],
+      ["install-skill", "--agent", "codex", "--kind", "migration", "--force"]
+    ]) {
+      const result = await dispatch([...args, "--json"], { cwd });
+      expect(result.exitCode).toBe(0);
+      expect(JSON.parse(result.stdout).actions).toContainEqual(expect.objectContaining({
+        path: ".codex/skills/repo-memory-migration/references/system-maps.md",
+        status: "skipped", detail: "configured repository skill"
+      }));
+      expect(fs.readFileSync(target, "utf8")).toBe(original);
+    }
+    expect(fs.existsSync(path.join(directory, "references/reviewing-drafts.md"))).toBe(true);
+  });
+
+  test.each(["SKILL.md", "references/system-maps.md"])("migration discovery skips a directory at %s", async (name) => {
+    const cwd = makeRepo(oldConfig());
+    const directory = ".codex/skills/repo-memory-migration";
+    const target = `${directory}/${name}`;
+    fs.mkdirSync(path.join(cwd, target), { recursive: true });
+    if (name !== "SKILL.md") fs.writeFileSync(path.join(cwd, directory, "SKILL.md"), oldMigrationSkill());
+    for (const flags of [[], ["--write"], ["--write", "--force"]]) {
+      const result = await dispatch(["upgrade", ...flags, "--json"], { cwd });
+      expect(result.exitCode).toBe(0);
+      const json = JSON.parse(result.stdout);
+      expect(json.actions).toContainEqual(expect.objectContaining({ path: target, status: "skipped", detail: "not a regular file" }));
+      expect(json.warnings).toContainEqual(expect.stringContaining(target));
+      expect(fs.statSync(path.join(cwd, target)).isDirectory()).toBe(true);
+    }
+  });
+
   test("a directory alias cannot redirect a migration refresh onto a repository skill", async () => {
     const cwd = makeRepo(oldConfig().replace(".codex/skills/repo-memory/SKILL.md", "team/SKILL.md"));
     fs.mkdirSync(path.join(cwd, "team"));

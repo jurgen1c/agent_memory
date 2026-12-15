@@ -113,7 +113,8 @@ test("text matches beyond the legacy recipe candidate cap retain every required 
 test("workflow suggestions cannot escape lexical or symlink checkout boundaries", async () => {
   const cwd = fixture(); const outside = fixture();
   fs.symlinkSync(path.join(outside, "src"), path.join(cwd, "src/escape"), "dir");
-  yaml(cwd, "recipes/unsafe.yaml", { id: "recipe.accounts.unsafe", title: "Inspect paths", system: "accounts", status: "current", required_claims: [], relevant_files: ["../../outside-checkout.txt", path.join(outside, "src/receipts-controller.ts"), "src/escape/receipts-controller.ts", "src/receipts-controller.ts"], steps: ["Inspect"], verification: [] });
+  fs.symlinkSync(path.join(outside, "missing.ts"), path.join(cwd, "src/dangling.ts"));
+  yaml(cwd, "recipes/unsafe.yaml", { id: "recipe.accounts.unsafe", title: "Inspect paths", system: "accounts", status: "current", required_claims: [], relevant_files: ["../../outside-checkout.txt", path.join(outside, "src/receipts-controller.ts"), "src/escape/receipts-controller.ts", "src/dangling.ts", "src/receipts-controller.ts"], steps: ["Inspect"], verification: [] });
   await compileMemory({ cwd });
   const output = success(await buildContextV2({ cwd, recipeIds: ["recipe.accounts.unsafe"], budget: "full" }));
   expect(output.files.map(file => file.value)).toEqual(["src/receipts-controller.ts"]);

@@ -6,11 +6,12 @@ import { claimBodyDigest } from "./claim_sections";
 import { loadConfig } from "./config";
 import { assertGlobalDatabaseProvenance, resolveConfiguredDatabaseLocation } from "./database";
 import { resolveConfiguredPath, toPosix } from "./files";
+import { repositoryObjectIdLength } from "./git";
 import { canonicalRepositoryRoot } from "./registry";
 import { openSqliteDatabase, type SqliteDatabase } from "./sqlite";
 import type { ContextOutputClaim, ContextOutputData, ContextOutputEdge, ContextOutputErrorCode } from "./context_output_types";
 import type { LoadedConfig } from "./types";
-import { checkClaimReference, checkRepoReference, isRetiredClaimStatus, VALIDATION_REVISION, type ClaimReferenceState } from "./validator";
+import { checkClaimReference, checkRepoReference, isRetiredClaimStatus, isValidLastVerifiedCommit, VALIDATION_REVISION, type ClaimReferenceState } from "./validator";
 
 export class RetrievalV2Error extends Error {
   constructor(readonly code: ContextOutputErrorCode, message: string) { super(message); }
@@ -38,8 +39,7 @@ export async function readRetrievalCache(cwd?: string): Promise<RetrievalCache> 
     catch { throw new RetrievalV2Error("CACHE_STALE", "Cache provenance differs from this checkout. Run agent-memory compile."); }
     if (metadata.get("validation_revision") !== VALIDATION_REVISION) throw new RetrievalV2Error("CACHE_STALE", "Cache was not compiled with the current validation rules. Run agent-memory compile.");
     if (canonicalRepositoryRoot(loaded.repo.root) !== metadata.get("repo_root") || metadata.get("canonical_content_hash") !== canonicalContentDigest(loaded)) throw new RetrievalV2Error("CACHE_STALE", "Canonical memory or checkout changed. Run agent-memory compile.");
-    // Compile validated this content under the current rules. Recheck only
-    // filesystem-dependent references, allowing missing sources as drift.
+    // Recheck checkout-dependent rules even when canonical content is unchanged.
     const claims = hydrateClaims(database, loaded);
     const edges = database.all<ContextOutputEdge>(`SELECT source_claim_id AS sourceClaimId, target_claim_id AS targetClaimId, relation, origin, strength FROM claim_relations WHERE origin IN ('explicit', 'inferred') ORDER BY strength DESC, source_claim_id, target_claim_id, relation, origin`);
     const indexes: RetrievalCache["indexes"] = database.all<{ metadata_json: string }>("SELECT metadata_json FROM indexes ORDER BY id").map(row => JSON.parse(row.metadata_json));
@@ -70,6 +70,7 @@ function checkWatchedPaths(database: SqliteDatabase, repoRoot: string, indexes: 
 
 function hydrateClaims(database: SqliteDatabase, loaded: LoadedConfig): CachedClaim[] {
   const memoryRoot = resolveConfiguredPath(loaded.repo.root, loaded.config.memory_root);
+  const objectIdLength = repositoryObjectIdLength(loaded.repo.root);
   const records = database.all<{ id: string; title: string; claim: string; system: string; status: string; source_path: string; metadata_json: string; body: string; body_sha256: string }>("SELECT c.*, b.body, b.body_sha256 FROM claims c JOIN claim_bodies b ON b.claim_id = c.id ORDER BY c.id");
   if (records.length !== database.get<{ count: number }>("SELECT count(*) AS count FROM claims")?.count) throw new RetrievalV2Error("CACHE_STALE", "Cache is missing claim bodies. Recompile.");
   // Many claims share files. Check each normalized path once per read.
@@ -85,6 +86,9 @@ function hydrateClaims(database: SqliteDatabase, loaded: LoadedConfig): CachedCl
   return records.map(row => {
     if (claimBodyDigest(row.body) !== row.body_sha256) throw new RetrievalV2Error("CACHE_STALE", "Cached body digest differs. Recompile.");
     const metadata = JSON.parse(row.metadata_json) as Record<string, ContextOutputData>;
+    if (!isValidLastVerifiedCommit(metadata.last_verified_commit, objectIdLength)) {
+      throw new RetrievalV2Error("VALIDATION_FAILED", `Claim ${row.id} has an invalid last_verified_commit for this checkout's Git object format. Run agent-memory validate.`);
+    }
     const strings = (key: string) => Array.isArray(metadata[key]) ? metadata[key].filter((value): value is string => typeof value === "string") : [];
     const retired = isRetiredClaimStatus(row.status);
     let sourceMissing = false;
