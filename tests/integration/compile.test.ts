@@ -329,6 +329,11 @@ stages:
     fs.symlinkSync("../secrets/key.js", path.join(cwd, "src/tenant.js"));
     const v2 = JSON.parse((await dispatch(["context", "--task", "student oauth", "--format-version", "2", "--json"], { cwd })).stdout);
     expect(v2.error?.code).toBe("VALIDATION_FAILED");
+    const doctor = await dispatch(["doctor"], { cwd });
+    expect(doctor.exitCode).toBe(5);
+    expect(doctor.stdout).toContain("[WARN] source_files");
+    expect(doctor.stdout).toContain("claim_sources does not allow: src/tenant.js");
+    expect(doctor.stdout).not.toContain("[OK] source_files");
   });
 
   test("v2 reads reject missing files under a newly denied directory symlink", async () => {
@@ -342,10 +347,45 @@ stages:
     expect((await dispatch(["validate"], { cwd })).stdout).toContain("claim.source_files.denied");
     const v2 = await dispatch(["context", "--task", "student oauth", "--format-version", "2", "--json"], { cwd });
     expect(JSON.parse(v2.stdout).error?.code).toBe("VALIDATION_FAILED");
+    expect((await dispatch(["doctor"], { cwd })).stdout).toContain("claim_sources does not allow: src/auth.js, src/tenant.js");
+  });
+
+  test.each(["index.watched_files", "plan.stage.source_files"])("v2 rechecks %s for escapes after compilation", async (field) => {
+    const cwd = copyFixture(mockApp);
+    const memory = path.join(cwd, "docs/agent-memory");
+    if (field === "index.watched_files") {
+      const index = path.join(memory, "indexes/auth.yaml");
+      fs.writeFileSync(index, fs.readFileSync(index, "utf8").replace("watched_files:", "watched_files:\n  - watched/input.js"));
+    } else {
+      fs.mkdirSync(path.join(memory, "plans"), { recursive: true });
+      fs.writeFileSync(path.join(memory, "plans/auth.yaml"), `id: plan_template.auth.review
+title: Review inputs
+system: auth
+status: current
+stages:
+  - id: inspect
+    title: Inspect inputs
+    goal: Check the watched input.
+    source_files: [watched/input.js]
+`);
+    }
+    fs.mkdirSync(path.join(cwd, "watched"));
+    expect((await dispatch(["compile"], { cwd })).exitCode).toBe(0);
+    const args = ["context", "--changed-files", "watched/input.js", "--format-version", "2", "--json"];
+    // Index and stage paths are allowed to be absent as long as they stay inside the checkout.
+    expect(JSON.parse((await dispatch(args, { cwd })).stdout).error).toBeUndefined();
+    fs.renameSync(path.join(cwd, "watched"), path.join(cwd, "original-watched"));
+    const outside = fs.mkdtempSync(path.join(os.tmpdir(), "agent-memory-outside-watch-"));
+    fs.symlinkSync(outside, path.join(cwd, "watched"), "dir");
+    expect((await dispatch(["validate"], { cwd })).stdout).toContain(`${field}.outside_repo`);
+    expect(JSON.parse((await dispatch(args, { cwd })).stdout).error?.code).toBe("VALIDATION_FAILED");
   });
 
   test("a retired claim whose file now leaves the repository does not block v2 reads", async () => {
     const cwd = copyFixture(mockApp);
+    // Remove the independent index watch so only retired claims reference this path.
+    const index = path.join(cwd, "docs/agent-memory/indexes/auth.yaml");
+    fs.writeFileSync(index, fs.readFileSync(index, "utf8").replace("  - src/tenant.js\n", ""));
     for (const claimFile of ["tenancy/current_tenant_required_for_student_auth.md", "auth/student_oauth_uid_is_tenant_scoped.md"]) {
       const file = path.join(cwd, "docs/agent-memory/claims", claimFile);
       fs.writeFileSync(file, fs.readFileSync(file, "utf8").replace(/^status: current$/m, "status: deprecated"));

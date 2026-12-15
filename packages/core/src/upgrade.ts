@@ -2,10 +2,11 @@ import fs from "node:fs";
 import path from "node:path";
 import { loadConfig, renderConfigTemplate } from "./config";
 import { buildAgentsMemoryContent, detectGeneratedWrapperPackageManager, wrapperTemplate } from "./init";
-import { findRepoRoot, resolveRepoOutputPath, resolveRepoSiblingOutputPath } from "./repo";
+import { canonicalTargetIdentity, findRepoRoot, resolveRepoOutputPath, resolveRepoSiblingOutputPath } from "./repo";
 import {
   codexSkillReferenceFiles,
   commandPrefixForRepo,
+  configuredRepoSkillTargets,
   isGeneratedAgentSkillFile,
   isGeneratedSkillReferenceFile,
   defaultSkillLocation,
@@ -511,7 +512,9 @@ function upgradeInstalledMigrationSkills(
   actions: UpgradeAction[],
   warnings: string[]
 ): void {
-  const seen = new Set<string>();
+  // A configured repository skill takes precedence over migration discovery,
+  // including when the write pass just created it at a conventional migration path.
+  const seen = configuredRepoSkillTargets(repoRoot, config);
 
   for (const agent of AGENT_TARGETS) {
     const skill = config.agent_skills[agent];
@@ -542,11 +545,11 @@ function upgradeInstalledMigrationSkills(
     }
 
     for (const absolutePath of candidates) {
-      if (seen.has(absolutePath) || !fs.existsSync(absolutePath)) {
-        continue;
-      }
+      if (!fs.existsSync(absolutePath)) continue;
+      const identity = canonicalTargetIdentity(absolutePath);
+      if (seen.has(identity)) continue;
 
-      seen.add(absolutePath);
+      seen.add(identity);
       upgradeInstalledMigrationSkill(repoRoot, agent, absolutePath, config, commandPrefix, options, actions, warnings);
     }
   }

@@ -59,6 +59,15 @@ export function checkRepoReference(repoRoot: string, reference: string): RepoRef
   return fs.existsSync(resolved) ? "present" : "missing";
 }
 
+export type ClaimReferenceState = RepoReferenceState | "policy_denied";
+
+/** Recheck active claim paths against today's filesystem, including ancestors of missing files. */
+export function checkClaimReference(repoRoot: string, reference: string, policy: AgentMemoryConfig["claim_sources"]): ClaimReferenceState {
+  const state = checkRepoReference(repoRoot, reference);
+  if (state === "outside_repo") return state;
+  return evaluateClaimSourcePath(reference, policy, repoRoot).eligible ? state : "policy_denied";
+}
+
 export interface ValidationResult {
   valid: boolean;
   errors: ValidationIssue[];

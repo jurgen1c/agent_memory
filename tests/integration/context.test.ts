@@ -69,6 +69,9 @@ describe("context command", () => {
 
     expect(result.exitCode).toBe(0);
     expect(result.stdout.split(body).length - 1).toBe(1);
+    const critical = result.stdout.split("## Critical Rules and Constraints")[1].split("## Matched Claims")[0];
+    expect(critical).toContain("Type: constraint");
+    expect(critical).toContain("System: tenancy");
     expect(result.stdout).toContain("Shown under Critical Rules and Constraints.");
   });
 

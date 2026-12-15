@@ -373,6 +373,7 @@ const TOPICS: HelpTopic[] = [
       "agent-memory install-skill --agent codex",
       "agent-memory install-skill --agent generic",
       "agent-memory install-skill --agent codex --kind migration",
+      "agent-memory install-skill --agent codex --kind migration --location .agents --refresh-legacy",
       "agent-memory install-skill --agent codex --location .codex",
       "agent-memory install-skill --agent generic --location .agents",
       "agent-memory install-skill --agent codex --location .agent-skills",
@@ -383,7 +384,7 @@ const TOPICS: HelpTopic[] = [
     examples: ["agent-memory install-skill --agent codex", "agent-memory install-skill --agent codex --kind migration"],
     agentNotes: [
       "Use --location for roots like .codex, .agents, or .claude; migration skills write under repo-memory-migration.",
-      "Rerunning refreshes unedited generated files and restores missing references; edited, hand-written, and pre-hash generated files are kept unless --force is passed (upgrade --write refreshes pre-hash files)."
+      "Rerunning refreshes unedited generated files and restores missing references. Review pre-hash files for local changes, then repeat the same command with --refresh-legacy to refresh them at the selected --location or --path. Edited hashed files and handwritten files still require --force."
     ],
     phase: "Phase 10"
   },

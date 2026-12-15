@@ -1,7 +1,9 @@
+import fs from "node:fs";
 import path from "node:path";
 import {
   findGitRepositoryRoot,
   isPathInside,
+  nearestExistingAncestor,
   PathContainmentError,
   resolveContainedPath
 } from "@jurgen1c/agent-core/repository";
@@ -33,6 +35,14 @@ export function resolveInsideRepo(repoRoot: string, targetPath: string): string 
   }
 
   return path.resolve(repoRoot, targetPath);
+}
+
+/** Compare output targets through directory aliases even before the files exist. */
+export function canonicalTargetIdentity(filePath: string): string {
+  const absolutePath = path.resolve(filePath);
+  const existingAncestor = nearestExistingAncestor(absolutePath);
+  if (existingAncestor === null) return absolutePath;
+  return path.resolve(fs.realpathSync(existingAncestor), path.relative(existingAncestor, absolutePath));
 }
 
 export function resolveRepoOutputPath(repoRoot: string, targetPath: string): string {

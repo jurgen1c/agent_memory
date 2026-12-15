@@ -23,6 +23,7 @@ interface InstallSkillCommandOptions {
   agent?: AgentTarget;
   kind: AgentSkillKind;
   force: boolean;
+  refreshLegacy: boolean;
   installLocation?: string;
   installPath?: string;
   json: boolean;
@@ -42,6 +43,7 @@ export function runInstallSkillCommand(args: string[], context: InstallSkillComm
     agent: options.agent,
     kind: options.kind,
     force: options.force,
+    refreshLegacy: options.refreshLegacy,
     installLocation: options.installLocation,
     installPath: options.installPath
   });
@@ -56,6 +58,7 @@ function parseInstallSkillArgs(args: string[]): InstallSkillCommandOptions {
   const options: InstallSkillCommandOptions = {
     kind: "repo",
     force: false,
+    refreshLegacy: false,
     json: false
   };
 
@@ -64,6 +67,11 @@ function parseInstallSkillArgs(args: string[]): InstallSkillCommandOptions {
 
     if (arg === "--force") {
       options.force = true;
+      continue;
+    }
+
+    if (arg === "--refresh-legacy") {
+      options.refreshLegacy = true;
       continue;
     }
 
@@ -123,6 +131,10 @@ function parseInstallSkillArgs(args: string[]): InstallSkillCommandOptions {
 
   if (options.installLocation && options.installPath) {
     throw new AgentMemoryError("install-skill accepts either --location or --path, not both.");
+  }
+
+  if (options.refreshLegacy && options.force) {
+    throw new AgentMemoryError("install-skill accepts either --refresh-legacy or --force, not both.");
   }
 
   return options;

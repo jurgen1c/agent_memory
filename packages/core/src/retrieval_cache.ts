@@ -1,7 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
 import { canonicalContentDigest } from "./canonical_digest";
-import { evaluateClaimSourcePath } from "./claim_sources";
 import { normalizeChangedFiles } from "./changes";
 import { claimBodyDigest } from "./claim_sections";
 import { loadConfig } from "./config";
@@ -11,7 +10,7 @@ import { canonicalRepositoryRoot } from "./registry";
 import { openSqliteDatabase, type SqliteDatabase } from "./sqlite";
 import type { ContextOutputClaim, ContextOutputData, ContextOutputEdge, ContextOutputErrorCode } from "./context_output_types";
 import type { LoadedConfig } from "./types";
-import { checkRepoReference, isRetiredClaimStatus, type RepoReferenceState } from "./validator";
+import { checkClaimReference, checkRepoReference, isRetiredClaimStatus, type ClaimReferenceState } from "./validator";
 
 export class RetrievalV2Error extends Error {
   constructor(readonly code: ContextOutputErrorCode, message: string) { super(message); }
@@ -43,11 +42,30 @@ export async function readRetrievalCache(cwd?: string): Promise<RetrievalCache> 
     // affected claims as source_missing instead of failing every retrieval.
     const claims = hydrateClaims(database, loaded);
     const edges = database.all<ContextOutputEdge>(`SELECT source_claim_id AS sourceClaimId, target_claim_id AS targetClaimId, relation, origin, strength FROM claim_relations WHERE origin IN ('explicit', 'inferred') ORDER BY strength DESC, source_claim_id, target_claim_id, relation, origin`);
-    const indexes = database.all<{ metadata_json: string }>("SELECT metadata_json FROM indexes ORDER BY id").map(row => JSON.parse(row.metadata_json));
+    const indexes: RetrievalCache["indexes"] = database.all<{ metadata_json: string }>("SELECT metadata_json FROM indexes ORDER BY id").map(row => JSON.parse(row.metadata_json));
+    checkWatchedPaths(database, loaded.repo.root, indexes);
     const terms = database.all<RetrievalCache["terms"][number]>("SELECT claim_id, field, section_ordinal, token FROM claim_terms ORDER BY token, claim_id, field, section_ordinal");
     if (metadata.get("canonical_content_hash") !== canonicalContentDigest(loaded)) throw new RetrievalV2Error("CACHE_STALE", "Canonical memory changed while retrieving. Retry after compiling.");
     return { loaded, claims, edges, indexes, terms };
   } finally { database.close(); }
+}
+
+// These references need containment even when absent. Only claims use claim_sources.
+function checkWatchedPaths(database: SqliteDatabase, repoRoot: string, indexes: RetrievalCache["indexes"]): void {
+  const checked = new Set<string>();
+  const check = (files: string[], field: string) => {
+    for (const file of files) {
+      if (checked.has(file)) continue;
+      if (checkRepoReference(repoRoot, file) === "outside_repo") {
+        throw new RetrievalV2Error("VALIDATION_FAILED", `${field} references a path outside the repository: ${file}. Run agent-memory validate.`);
+      }
+      checked.add(file);
+    }
+  };
+  for (const index of indexes) check(index.watched_files ?? [], "index.watched_files");
+  for (const row of database.all<{ metadata_json: string }>("SELECT metadata_json FROM plan_stages ORDER BY plan_id, sequence")) {
+    check(JSON.parse(row.metadata_json).source_files ?? [], "plan.stage.source_files");
+  }
 }
 
 function hydrateClaims(database: SqliteDatabase, loaded: LoadedConfig): CachedClaim[] {
@@ -57,12 +75,11 @@ function hydrateClaims(database: SqliteDatabase, loaded: LoadedConfig): CachedCl
   // Many claims share files; check each path once per read. Compile rejected paths
   // outside the repo or outside claim_sources; a path that fails now was retargeted
   // (for example through a symlink) since then, so the cache can no longer be trusted.
-  const states = new Map<string, RepoReferenceState | "policy_denied">();
+  const states = new Map<string, ClaimReferenceState>();
   const referenceState = (file: string) => {
     let state = states.get(file);
     if (state === undefined) {
-      state = checkRepoReference(loaded.repo.root, file);
-      if (state !== "outside_repo" && !evaluateClaimSourcePath(file, loaded.config.claim_sources, loaded.repo.root).eligible) state = "policy_denied";
+      state = checkClaimReference(loaded.repo.root, file, loaded.config.claim_sources);
       states.set(file, state);
     }
     return state;

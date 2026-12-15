@@ -109,7 +109,9 @@ when allowed. Existing custom wrappers are preserved for manual review.
 
 `init` is safe to rerun. Existing scaffold files are skipped unless `--force` is passed. Existing repository instructions are preserved; only the managed `agent-memory` section is appended or refreshed. Selected instruction paths are saved under `agent_instructions.paths` so `upgrade --write` refreshes every configured file. Upgrade migrates the legacy singular `agent_instructions.path` setting.
 
-After upgrading the package, run `agent-memory upgrade --write` to refresh installed skills. It refreshes the repo skill, its reference files, and a migration skill if one is installed, and it never adds a migration skill that is absent. Rerunning `install-skill` is also safe: unedited generated files are refreshed and missing reference files are restored. Each generated file ends with a hash of its content, so a file you have edited is kept, along with any file the tool did not generate, unless you pass `--force`. Files generated before this hash existed cannot be checked for edits, so `install-skill` keeps them and `upgrade --write` refreshes them once, as it always has. Prefer keeping repository-specific guidance in claims, recipes, or your own instruction files.
+After upgrading the package, run `agent-memory upgrade --write` to refresh configured repository skills and their references. It also refreshes installed migration skills at the agent's default location or beside a configured `repo-memory` directory. It never installs a missing migration skill. Configured repository skills take precedence if the paths overlap.
+
+For a custom `--location` or `--path`, repeat the original `install-skill` command. It refreshes unedited generated files and restores missing references. Files generated before content hashes were introduced cannot be checked for edits. Review those files before using `upgrade --write` or adding `--refresh-legacy` to the original command, for example `agent-memory install-skill --agent codex --kind migration --location .agents --refresh-legacy`. Both refresh methods preserve handwritten files and edited hashed files. Only `--force` replaces those files. Prefer keeping repository-specific guidance in claims, recipes, or your own instruction files.
 
 Init options:
 
@@ -352,7 +354,7 @@ Command usage cheat sheet:
 | `upgrade` | None. Dry-run by default. | `--write`, `--force`, `--json`, `--global`, `--memory-key <key>` |
 | `install-hooks` | None. | `--force`, `--json` |
 | `ui` | None. | `--host <host>`, `--port <port>`, `--json` |
-| `install-skill` | `--agent codex` or `--agent generic`. | `--kind repo`, `--kind migration`, `--location <dir>`, `--path <file>`, `--force`, `--json` |
+| `install-skill` | `--agent codex` or `--agent generic`. | `--kind repo`, `--kind migration`, `--location <dir>`, `--path <file>`, `--refresh-legacy`, `--force`, `--json` |
 | `migrate-docs` | `--from <path-to-docs>` and `--system <system>`. | `--automatic`, `--force`, `--json` |
 | `agent-manifest` | None. | `--json` |
 

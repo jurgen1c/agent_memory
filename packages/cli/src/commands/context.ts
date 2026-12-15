@@ -248,7 +248,7 @@ function renderContext(context: AgentContext): string {
     lines.push("", "## Critical Rules and Constraints");
 
     for (const claim of context.criticalRules) {
-      lines.push("", `### ${claim.id}`, "", `Severity: ${claim.severity}`, `Status: ${claim.status}`, ...provenanceLines(claim), "", claim.claim);
+      lines.push(...claimLines(claim));
     }
   }
 
@@ -270,7 +270,7 @@ function renderContext(context: AgentContext): string {
       }
 
       const label = !allBaseline && baselineIds.has(claim.id) ? " (baseline)" : "";
-      lines.push("", `### ${claim.id}${label}`, "", `Type: ${claim.type}`, `System: ${claim.system}`, `Status: ${claim.status}`, `Severity: ${claim.severity}`, ...provenanceLines(claim), "", claim.claim);
+      lines.push(...claimLines(claim, label));
     }
   }
 
@@ -367,6 +367,10 @@ function renderRecipes(lines: string[], context: AgentContext): void {
       lines.push("", "Suggested checks for independent review:", ...recipe.verification.map((step) => `- ${step}`));
     }
   }
+}
+
+function claimLines(claim: ContextClaim, label = ""): string[] {
+  return ["", `### ${claim.id}${label}`, "", `Type: ${claim.type}`, `System: ${claim.system}`, `Status: ${claim.status}`, `Severity: ${claim.severity}`, ...provenanceLines(claim), "", claim.claim];
 }
 
 function provenanceLines(claim: ContextClaim): string[] {

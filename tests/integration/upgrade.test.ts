@@ -117,6 +117,33 @@ describe("upgrade command", () => {
     expect(fs.existsSync(path.join(withoutMigration, ".codex/skills/repo-memory-migration"))).toBe(false);
   });
 
+  test("migration discovery reserves configured repo skills in both preview and write mode", async () => {
+    const target = ".codex/skills/repo-memory-migration/SKILL.md";
+    const cwd = makeRepo(oldConfig().replace(".codex/skills/repo-memory/SKILL.md", target));
+    for (const [flags, expected] of [[[], "would_create"], [["--write"], "created"], [["--write", "--force"], "skipped"]] as const) {
+      const result = await dispatch(["upgrade", ...flags, "--json"], { cwd });
+      expect(result.exitCode).toBe(0);
+      const actions = JSON.parse(result.stdout).actions.filter((action: { path: string }) => action.path === target);
+      expect(actions).toHaveLength(1);
+      expect(actions[0].status).toBe(expected);
+      if (flags.length) {
+        expect(fs.readFileSync(path.join(cwd, target), "utf8")).toContain("# Repo Memory Skill");
+        expect(fs.existsSync(path.join(cwd, path.dirname(target), "references/migration-workflow.md"))).toBe(false);
+      }
+    }
+  });
+
+  test("a directory alias cannot redirect a migration refresh onto a repository skill", async () => {
+    const cwd = makeRepo(oldConfig().replace(".codex/skills/repo-memory/SKILL.md", "team/SKILL.md"));
+    fs.mkdirSync(path.join(cwd, "team"));
+    fs.mkdirSync(path.join(cwd, ".codex/skills"), { recursive: true });
+    fs.symlinkSync("../../team", path.join(cwd, ".codex/skills/repo-memory-migration"), "dir");
+    expect((await dispatch(["upgrade", "--write"], { cwd })).exitCode).toBe(0);
+    await expect(dispatch(["install-skill", "--agent", "codex", "--kind", "migration", "--refresh-legacy"], { cwd }))
+      .rejects.toThrow("configured as a repository skill");
+    expect(fs.readFileSync(path.join(cwd, "team/SKILL.md"), "utf8")).toContain("# Repo Memory Skill");
+  });
+
   test("refreshes a generic migration skill at its install location", async () => {
     const repoRoot = fs.mkdtempSync(path.join(os.tmpdir(), "agent-memory-generic-migration-"));
     expect((await dispatch(["init", "--yes", "--agent", "generic"], { cwd: repoRoot })).exitCode).toBe(0);

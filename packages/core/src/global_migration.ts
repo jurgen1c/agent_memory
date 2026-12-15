@@ -3,7 +3,6 @@ import path from "node:path";
 import { replaceFileAtomicallySync } from "@jurgen1c/agent-core/filesystem";
 import {
   isPathInside,
-  nearestExistingAncestor,
   PathContainmentError,
   resolveContainedPath
 } from "@jurgen1c/agent-core/repository";
@@ -14,7 +13,7 @@ import { runGit } from "./git";
 import { isGeneratedMemoryHook, renderMemoryHook } from "./hooks";
 import { buildAgentsMemoryContent, detectGeneratedWrapperPackageManager } from "./init";
 import { deriveInitMemoryKey, deriveRepositoryIdentity } from "./memory_key";
-import { resolveRepoOutputPath } from "./repo";
+import { canonicalTargetIdentity, resolveRepoOutputPath } from "./repo";
 import {
   codexSkillReferenceFiles,
   isGeneratedAgentSkillFile,
@@ -669,13 +668,6 @@ function assertNoProtectedPathChanges(
       details: ["Choose distinct instruction, skill, hook, wrapper, and database paths before retrying."]
     });
   }
-}
-
-function canonicalTargetIdentity(filePath: string): string {
-  const absolutePath = path.resolve(filePath);
-  const existingAncestor = nearestExistingAncestor(absolutePath);
-  if (existingAncestor === null) return absolutePath;
-  return path.resolve(fs.realpathSync(existingAncestor), path.relative(existingAncestor, absolutePath));
 }
 
 function applyFileChanges(changes: PlannedFileChange[]): void {
