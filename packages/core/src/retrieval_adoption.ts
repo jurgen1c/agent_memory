@@ -9,7 +9,7 @@ import { deriveRepositoryIdentity } from "./memory_key";
 import { readMemoryClaim } from "./memory";
 import { repositoryQualitySignals, type ClaimQualitySignal } from "./quality_signals";
 import { findRepoRoot } from "./repo";
-import { codexSkillReferenceFiles, isGeneratedAgentSkillFile, isGeneratedSkillReferenceFile, retrievalAdoptionReference, sameGeneratedContent } from "./skills";
+import { canRefreshGeneratedFile, codexSkillReferenceFiles, isGeneratedAgentSkillFile, retrievalAdoptionReference, sameGeneratedContent } from "./skills";
 import { prepareUpgrade, type PlannedUpgradeWrite, type UpgradeResult } from "./upgrade";
 import { validateRepository } from "./validator";
 import { PACKAGE_VERSION } from "./version";
@@ -83,10 +83,11 @@ function prepare(options: RetrievalAdoptionOptions): Prepared {
       const target = safePath(repo.root, path.join(path.dirname(skill.path), "references/retrieval-adoption.md"));
       const relative = toPosix(path.relative(repo.root, target));
       guidance.push(relative);
-      const customSkill = fs.existsSync(skillPath) && !isGeneratedAgentSkillFile(fs.readFileSync(skillPath, "utf8"));
+      const customSkill = skillAction?.detail === "custom content requires --force" ||
+        (fs.existsSync(skillPath) && !isGeneratedAgentSkillFile(fs.readFileSync(skillPath, "utf8")));
       const existing = fs.existsSync(target) ? fs.readFileSync(target, "utf8") : null;
       const content = retrievalAdoptionReference();
-      if ((customSkill || (existing !== null && !isGeneratedSkillReferenceFile(existing))) && !options.force) {
+      if ((customSkill || (existing !== null && !canRefreshGeneratedFile(existing, content))) && !options.force) {
         prepared.result.actions.push({ path: relative, status: "skipped", detail: "custom content requires --force; use packaged docs/features/category-retrieval/adoption.md" });
       } else if (sameGeneratedContent(existing, content)) prepared.result.actions.push({ path: relative, status: "skipped", detail: "already current" });
       else { prepared.writes.push({ path: target, content }); prepared.result.actions.push({ path: relative, status: existing === null ? "created" : "updated", detail: "managed adoption guidance" }); }

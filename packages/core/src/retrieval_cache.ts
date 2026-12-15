@@ -72,9 +72,7 @@ function hydrateClaims(database: SqliteDatabase, loaded: LoadedConfig): CachedCl
   const memoryRoot = resolveConfiguredPath(loaded.repo.root, loaded.config.memory_root);
   const records = database.all<{ id: string; title: string; claim: string; system: string; status: string; source_path: string; metadata_json: string; body: string; body_sha256: string }>("SELECT c.*, b.body, b.body_sha256 FROM claims c JOIN claim_bodies b ON b.claim_id = c.id ORDER BY c.id");
   if (records.length !== database.get<{ count: number }>("SELECT count(*) AS count FROM claims")?.count) throw new RetrievalV2Error("CACHE_STALE", "Cache is missing claim bodies. Recompile.");
-  // Many claims share files; check each path once per read. Compile rejected paths
-  // outside the repo or outside claim_sources; a path that fails now was retargeted
-  // (for example through a symlink) since then, so the cache can no longer be trusted.
+  // Many claims share files. Check each normalized path once per read.
   const states = new Map<string, ClaimReferenceState>();
   const referenceState = (file: string) => {
     let state = states.get(file);
@@ -88,18 +86,28 @@ function hydrateClaims(database: SqliteDatabase, loaded: LoadedConfig): CachedCl
     if (claimBodyDigest(row.body) !== row.body_sha256) throw new RetrievalV2Error("CACHE_STALE", "Cached body digest differs. Recompile.");
     const metadata = JSON.parse(row.metadata_json) as Record<string, ContextOutputData>;
     const strings = (key: string) => Array.isArray(metadata[key]) ? metadata[key].filter((value): value is string => typeof value === "string") : [];
-    // Retired claims keep their file references only as history.
     const retired = isRetiredClaimStatus(row.status);
-    const referenced = retired ? [] : [...strings("source_files"), ...strings("related_files")].map(referenceState);
-    if (referenced.includes("outside_repo")) throw new RetrievalV2Error("VALIDATION_FAILED", `Claim ${row.id} references a file that now resolves outside the repository. Run agent-memory validate.`);
-    if (referenced.includes("policy_denied")) throw new RetrievalV2Error("VALIDATION_FAILED", `Claim ${row.id} references a file that claim_sources no longer allows. Run agent-memory validate.`);
-    const sourceMissing = referenced.includes("missing");
+    let sourceMissing = false;
+    const checkedFiles = (key: string) => {
+      const paths = normalizeChangedFiles(strings(key).map(file => file.replaceAll("\\", "/")), loaded.repo.root);
+      return paths.filter(file => {
+        const state = referenceState(file);
+        // Keep the original history in metadata, but only suggest safe, present retired paths.
+        if (retired) return state === "present";
+        if (state === "outside_repo") throw new RetrievalV2Error("VALIDATION_FAILED", `Claim ${row.id} references a file that now resolves outside the repository. Run agent-memory validate.`);
+        if (state === "policy_denied") throw new RetrievalV2Error("VALIDATION_FAILED", `Claim ${row.id} references a file that claim_sources no longer allows. Run agent-memory validate.`);
+        if (state === "missing") sourceMissing = true;
+        return true;
+      });
+    };
+    const files = checkedFiles("source_files");
+    const relatedFiles = checkedFiles("related_files");
     return {
       id: row.id, title: row.title, claim: row.claim, system: row.system, status: row.status,
       sourcePath: toPosix(path.relative(loaded.repo.root, path.join(memoryRoot, row.source_path))), memoryPath: row.source_path,
       body: row.body, bodySha256: row.body_sha256, cacheFreshness: sourceMissing ? "source_missing" : "current", metadata, tags: strings("tags"),
-      associations: { files: normalizeChangedFiles(strings("source_files"), loaded.repo.root), symbols: strings("symbols"), routes: strings("routes") },
-      relatedFiles: normalizeChangedFiles(strings("related_files"), loaded.repo.root), verification: strings("verification"),
+      associations: { files, symbols: strings("symbols"), routes: strings("routes") },
+      relatedFiles, verification: strings("verification"),
       sections: database.all("SELECT heading, occurrence, start_line AS startLine, text FROM claim_sections WHERE claim_id = ? ORDER BY ordinal", [row.id])
     };
   });

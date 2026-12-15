@@ -130,18 +130,20 @@ verification:
     expect(other === undefined || !("provenance" in other)).toBe(true);
   });
 
-  test("shows decision provenance once even when reached only through a required edge", async () => {
-    const cwd = fixtureWith(decisionClaim(provenance));
+  test.each([["current", "requires"], ["rejected", "same_area"]])("labels a %s decision reached only through a %s edge", async (status, relation) => {
+    const cwd = fixtureWith(decisionClaim(provenance).replace("status: current", `status: ${status}`));
     fs.appendFileSync(path.join(cwd, "docs/agent-memory/graph/auth-tenancy.yaml"), `
   - source: auth.student_oauth.uid_is_tenant_scoped
     target: billing.invoices.close_weekly
-    relation: requires
+    relation: ${relation}
     strength: 90
 `);
     expect((await dispatch(["compile"], { cwd })).exitCode).toBe(0);
 
     const render = async (task: string) => (await dispatch(["context", "--task", task, "--format-version", "1"], { cwd })).stdout;
     const related = (await render("oauth")).split("## Related Claims")[1];
+    expect(related).toContain("Type: decision");
+    expect(related).toContain(`Status: ${status}`);
     expect(related).toContain("Decided: 2026-11-04 by product, billing lead");
     expect(related).toContain("Evidence: ticket BILL-412 (finance sign-off)");
     expect(related).toContain("Revisit when: finance moves to monthly close");

@@ -1,12 +1,14 @@
 import { describe, expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import { dispatch, runCli } from "../../packages/cli/src/router";
 import { wrapperTemplate } from "../../packages/core/src/init";
 import { stampGeneratedContent } from "../../packages/core/src/skills";
 import { PACKAGE_VERSION } from "../../packages/core/src/version";
+import { useTemporaryDirectories } from "./temporary_directories";
+
+const makeTempDirectory = useTemporaryDirectories();
 
 describe("install-skill command", () => {
   test("installs the codex skill to the configured default path", async () => {
@@ -206,7 +208,8 @@ user-invocable: false
     const reference = path.join(path.dirname(skill), "references/system-maps.md");
     const edited = path.join(path.dirname(skill), "references/reviewing-drafts.md");
     const handwritten = path.join(path.dirname(skill), "references/migration-workflow.md");
-    fs.writeFileSync(skill, "<!-- agent-memory:generated-skill repo-memory-migration -->\nold\n");
+    const legacy = withoutContentHash(current).replace("<!-- agent-memory:hash-required -->\n", "");
+    fs.writeFileSync(skill, legacy + "\nold\n");
     fs.writeFileSync(reference, "<!-- agent-memory:generated-reference repo-memory-migration/system-maps.md -->\nold\n");
     fs.appendFileSync(edited, "Team guidance\n");
     fs.writeFileSync(handwritten, "Our workflow\n");
@@ -223,6 +226,74 @@ user-invocable: false
     expect(fs.readFileSync(handwritten, "utf8")).toBe("Our workflow\n");
     const again = JSON.parse((await dispatch([...refresh, "--json"], { cwd })).stdout);
     expect(again.actions.every((action: { status: string }) => action.status === "skipped")).toBe(true);
+  });
+
+  test("legacy refresh and upgrade preserve handwritten files quoting generated headers", async () => {
+    const cwd = makeGitRepo();
+    expect((await dispatch(["init", "--yes"], { cwd })).exitCode).toBe(0);
+    const files = [
+      "docs/agent-memory/AGENT_SKILL.md",
+      ".codex/skills/repo-memory/references/claims.md"
+    ];
+    const examples = files.map(file => {
+      const target = path.join(cwd, file);
+      const header = fs.readFileSync(target, "utf8").split("\n")[0];
+      const example = `# Our examples\n\n~~~markdown\n${header}\n~~~\n`;
+      fs.writeFileSync(target, example);
+      return example;
+    });
+    for (const agent of ["generic", "codex"]) {
+      expect((await dispatch(["install-skill", "--agent", agent, "--refresh-legacy"], { cwd })).exitCode).toBe(0);
+    }
+    expect((await dispatch(["upgrade", "--write"], { cwd })).exitCode).toBe(0);
+    expect(files.map(file => fs.readFileSync(path.join(cwd, file), "utf8"))).toEqual(examples);
+  });
+
+  test("reinstall requires force to change the agent at an occupied location", async () => {
+    const cwd = makeGitRepo();
+    expect((await dispatch(["init", "--yes", "--agent", "codex"], { cwd })).exitCode).toBe(0);
+    const file = path.join(cwd, ".codex/skills/repo-memory/SKILL.md");
+    const original = fs.readFileSync(file, "utf8");
+    const args = ["install-skill", "--agent", "generic", "--location", ".codex"];
+    for (const flags of [[], ["--refresh-legacy"]]) {
+      const result = await dispatch([...args, ...flags], { cwd });
+      expect(result.stdout).toContain("--force");
+      expect(fs.readFileSync(file, "utf8")).toBe(original);
+    }
+    expect((await dispatch([...args, "--force"], { cwd })).stdout).toContain("overwritten");
+    const generic = fs.readFileSync(file, "utf8");
+    expect(generic).toContain("# Repository Memory Instructions");
+    expect((await dispatch(["upgrade", "--write"], { cwd })).exitCode).toBe(0);
+    expect(fs.readFileSync(file, "utf8")).toBe(generic);
+  });
+
+  test("reinstall preserves a different skill kind and creates no references beside it", async () => {
+    const cwd = makeGitRepo();
+    expect((await dispatch(["init", "--yes"], { cwd })).exitCode).toBe(0);
+    const args = ["install-skill", "--agent", "codex", "--path", "team/SKILL.md"];
+    expect((await dispatch([...args, "--kind", "migration"], { cwd })).exitCode).toBe(0);
+    const file = path.join(cwd, "team/SKILL.md");
+    const original = fs.readFileSync(file, "utf8");
+    expect((await dispatch(args, { cwd })).stdout).toContain("--force");
+    expect(fs.readFileSync(file, "utf8")).toBe(original);
+    expect(fs.existsSync(path.join(cwd, "team/references/claims.md"))).toBe(false);
+  });
+
+  test("legacy refresh preserves other agents and misplaced reference files", async () => {
+    const cwd = makeGitRepo();
+    expect((await dispatch(["init", "--yes"], { cwd })).exitCode).toBe(0);
+    const directory = path.join(cwd, ".codex/skills/repo-memory");
+    const skill = path.join(directory, "SKILL.md");
+    const legacy = withoutContentHash(fs.readFileSync(skill, "utf8")).replace("<!-- agent-memory:hash-required -->\n", "");
+    fs.writeFileSync(skill, legacy);
+    const args = ["install-skill", "--location", ".codex", "--refresh-legacy", "--agent"];
+    expect((await dispatch([...args, "generic"], { cwd })).stdout).toContain("--force");
+    expect(fs.readFileSync(skill, "utf8")).toBe(legacy);
+    const claims = path.join(directory, "references/claims.md");
+    const other = fs.readFileSync(path.join(directory, "references/recipes.md"), "utf8");
+    fs.writeFileSync(claims, other);
+    expect((await dispatch([...args, "codex"], { cwd })).stdout).toContain("--force");
+    expect(fs.readFileSync(claims, "utf8")).toBe(other);
   });
 
   test("installs a skill to an exact requested path", async () => {
@@ -460,7 +531,7 @@ describe("agent-manifest command", () => {
     const repoRoot = makeGitRepo();
     const init = await dispatch(["init", "--yes"], { cwd: repoRoot });
     expect(init.exitCode).toBe(0);
-    const globalHome = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "agent-memory-manifest-global-")), "home");
+    const globalHome = path.join(makeTempDirectory("agent-memory-manifest-global-"), "home");
     const cliPath = path.resolve("packages/cli/src/index.ts");
 
     const result = spawnSync("bun", [cliPath, "agent-manifest", "--json"], {
@@ -559,7 +630,7 @@ describe("agent-manifest command", () => {
   test("prefers the repository wrapper deterministically when a global CLI is also available", async () => {
     const repoRoot = makeGitRepo();
     const wrapperPath = path.join(repoRoot, "bin/memory");
-    const globalBin = fs.mkdtempSync(path.join(os.tmpdir(), "agent-memory-global-bin-"));
+    const globalBin = makeTempDirectory("agent-memory-global-bin-");
     const globalCli = path.join(globalBin, "agent-memory");
     await dispatch(["init", "--yes", "--local"], { cwd: repoRoot });
     fs.writeFileSync(globalCli, "#!/usr/bin/env bash\nexit 0\n");
@@ -583,7 +654,7 @@ describe("agent-manifest command", () => {
   test("uses the global command when a repository wrapper is not a usable regular file", async () => {
     const repoRoot = makeGitRepo();
     const wrapperPath = path.join(repoRoot, "bin/memory");
-    const globalHome = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "agent-memory-unusable-wrapper-global-")), "home");
+    const globalHome = path.join(makeTempDirectory("agent-memory-unusable-wrapper-global-"), "home");
     await dispatch(["init", "--yes"], { cwd: repoRoot });
     fs.mkdirSync(wrapperPath, { recursive: true });
 
@@ -622,7 +693,7 @@ describe("agent-manifest command", () => {
 });
 
 function makeGitRepo(): string {
-  const repoRoot = fs.mkdtempSync(path.join(os.tmpdir(), "agent-memory-phase10-"));
+  const repoRoot = makeTempDirectory("agent-memory-phase10-");
   const init = spawnSync("git", ["init"], { cwd: repoRoot, encoding: "utf8" });
   expect(init.status).toBe(0);
   return repoRoot;

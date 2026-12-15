@@ -62,6 +62,9 @@ describe("upgrade command", () => {
     expect(loaded.config.context.default_budget).toBe("full");
     expect(agents).toContain("Keep local instructions.");
     expect(agents).toContain("### Agent-Memory-First Workflow");
+    expect(agents).toContain("Use only `current` recipes as procedures");
+    expect(agents).toContain("Independently review each command");
+    expect(agents).not.toContain("follow their required claims, verification, and memory-update prompts");
     expect(agents).not.toContain("Old managed text");
     expect(fs.existsSync(path.join(repoRoot, "memory/recipes/.gitkeep"))).toBe(true);
     expect(fs.existsSync(path.join(repoRoot, "memory/plans/.gitkeep"))).toBe(true);
@@ -677,7 +680,7 @@ validation:
     const repoRoot = makeRepo(oldConfigWithBothAgentsEnabled());
     const skillPath = path.join(repoRoot, "docs/agent-memory/AGENT_SKILL.md");
     fs.mkdirSync(path.dirname(skillPath), { recursive: true });
-    fs.writeFileSync(skillPath, oldGeneratedSkill());
+    fs.writeFileSync(skillPath, oldGeneratedSkill().replace("# Repo Memory Skill", "# Repository Memory Instructions"));
 
     const result = await dispatch(["upgrade", "--write"], { cwd: repoRoot });
     const config = loadConfig({ repoRoot }).config;

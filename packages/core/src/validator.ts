@@ -16,7 +16,7 @@ import { claimProvenanceIssues, hasClaimEvidence } from "./claim_provenance";
 
 // Bump when stricter rules invalidate previously compiled canonical content,
 // even if the SQLite schema is unchanged.
-export const VALIDATION_REVISION = "1";
+export const VALIDATION_REVISION = "2";
 
 type ValidationSeverity = "error" | "warning";
 
@@ -524,6 +524,10 @@ function validateClaimSourcePolicy(
   issues: ValidationIssue[]
 ): void {
   for (const reference of references) {
+    if (reference !== reference.trim()) {
+      addError(issues, `${fieldCode}.whitespace`, `Claim file paths must not have leading or trailing whitespace: ${JSON.stringify(reference)}.`, relativePath, id);
+      continue;
+    }
     const decision = evaluateClaimSourcePath(reference, policy, repoRoot);
 
     if (!decision.eligible) {

@@ -1,6 +1,7 @@
 import { AgentMemoryError } from "../../../core/src/errors";
 import {
   installAgentSkill,
+  IDENTITY_CONFLICT_DETAIL,
   LEGACY_GENERATED_FILE_DETAIL,
   parseAgentSkillKind,
   parseAgentTarget,
@@ -145,13 +146,14 @@ function renderInstallSkillResult(result: SkillInstallResult): string {
   const keptCustom = result.actions.some(
     (action) => action.status === "skipped" && (action.detail === "custom content requires --force" || action.detail === LEGACY_GENERATED_FILE_DETAIL)
   );
-  const headline = changed
-    ? keptCustom
-      ? "Agent Memory skill partly installed; files with local edits or from an older release were kept (see warnings)."
-      : "Agent Memory skill installed."
-    : keptCustom
-      ? "Agent Memory skill not updated; files with local edits or from an older release were kept (see warnings)."
-      : "Agent Memory skill already current; nothing changed.";
+  const conflict = result.actions.some(action => action.detail === IDENTITY_CONFLICT_DETAIL);
+  const outcome = changed ? "partly installed" : "not updated";
+  let headline = changed ? "Agent Memory skill installed." : "Agent Memory skill already current; nothing changed.";
+  if (conflict) {
+    headline = `Agent Memory skill ${outcome}. Kept conflicting files (see warnings).`;
+  } else if (keptCustom) {
+    headline = `Agent Memory skill ${outcome}; files with local edits or from an older release were kept (see warnings).`;
+  }
   const lines = [
     headline,
     "",

@@ -763,7 +763,7 @@ function toContextProfileTrait(match: ProfileTraitMatch): ContextProfileTrait {
 
 function warningLines(claims: ContextClaim[]): string[] {
   return claims
-    .filter((claim) => ["stale", "deprecated", "needs_verification", "proposed", "needs_review"].includes(claim.status))
+    .filter((claim) => ["stale", "deprecated", "rejected", "needs_verification", "proposed", "needs_review"].includes(claim.status))
     .map((claim) => `${claim.id} has status ${claim.status}.`);
 }
 

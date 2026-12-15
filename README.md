@@ -111,7 +111,9 @@ when allowed. Existing custom wrappers are preserved for manual review.
 
 After upgrading the package, run `agent-memory upgrade --write` to refresh configured repository skills and their references. It also refreshes installed migration skills at an enabled agent's default location or beside its configured `repo-memory` directory. The generated heading identifies the installed agent. Upgrade skips migration skills with an unknown or disabled agent and never installs a missing migration skill. Configured repository skills take precedence if the paths overlap, even when disabled.
 
-For a custom `--location` or `--path`, repeat the original `install-skill` command. It refreshes unedited generated files and restores missing references. Files generated before content hashes were introduced cannot be checked for edits. Review those files before using `upgrade --write` or adding `--refresh-legacy` to the original command, for example `agent-memory install-skill --agent codex --kind migration --location .agents --refresh-legacy`. Both refresh methods preserve handwritten files and edited hashed files. Only `--force` replaces those files. Prefer keeping repository-specific guidance in claims, recipes, or your own instruction files.
+For a custom `--location` or `--path`, repeat the original `install-skill` command. It refreshes unedited generated files and restores missing references. Automatic refresh requires a matching agent and skill kind or a matching reference name. If another skill occupies the path, choose a different path or use `--force` to replace it intentionally.
+
+Files generated before content hashes were introduced cannot be checked for edits. Review those files before using `upgrade --write` or adding `--refresh-legacy` to the original command, for example `agent-memory install-skill --agent codex --kind migration --location .agents --refresh-legacy`. Both refresh methods preserve handwritten files and edited hashed files. Only `--force` replaces those files. Prefer keeping repository-specific guidance in claims, recipes, or your own instruction files.
 
 Init options:
 
@@ -242,6 +244,8 @@ claim_sources:
 ```
 
 An empty `allow` list permits every repository path. `deny` always wins. The policy applies to claim `source_files` and `related_files`; excluded changed files are ignored by claim coverage. Existing claims that reference newly excluded paths must be updated or removed before validation and compilation pass.
+
+Claim file paths cannot have leading or trailing whitespace. V2 retrieval checks normalized paths against the current checkout. For deprecated or rejected claims, `show` preserves the original metadata, while file suggestions include only existing, permitted paths inside the repository.
 
 Compile and check the repository memory:
 

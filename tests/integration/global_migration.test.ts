@@ -236,7 +236,7 @@ git:
     const configPath = path.join(repoRoot, "agent-memory.config.yaml");
     const skillPath = path.join(repoRoot, ".codex/skills/repo-memory/SKILL.md");
     fs.mkdirSync(path.dirname(skillPath), { recursive: true });
-    fs.writeFileSync(skillPath, "<!-- agent-memory:generated-skill repo-memory -->\nold\n");
+    fs.writeFileSync(skillPath, "<!-- agent-memory:generated-skill repo-memory -->\n# Repo Memory Skill\nold\n");
     fs.writeFileSync(configPath, `version: 1
 agent_skills:
   codex:
@@ -772,7 +772,7 @@ function makeLocalRepo(options: { wrapper: "generated" | "custom" | "missing"; g
     fs.writeFileSync(path.join(repoRoot, "AGENTS.md"), "# Instructions\n\n<!-- agent-memory:start -->\nold\n<!-- agent-memory:end -->\n");
     const skillPath = path.join(repoRoot, ".codex/skills/repo-memory/SKILL.md");
     fs.mkdirSync(path.dirname(skillPath), { recursive: true });
-    fs.writeFileSync(skillPath, "<!-- agent-memory:generated-skill repo-memory -->\nold\n");
+    fs.writeFileSync(skillPath, "<!-- agent-memory:generated-skill repo-memory -->\n# Repo Memory Skill\nold\n");
     for (const hookName of ["post-merge", "post-checkout", "post-rewrite"]) {
       const hookPath = path.join(repoRoot, ".git/hooks", hookName);
       fs.writeFileSync(hookPath, renderMemoryHook("bin/memory"));

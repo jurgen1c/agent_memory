@@ -289,7 +289,7 @@ function renderContext(context: AgentContext): string {
         `Origin: ${related.relation.origin}`,
         `Strength: ${related.relation.strength}`,
         ...(related.relation.reason ? [`Reason: ${related.relation.reason}`] : []),
-        ...(alreadyShown ? [] : provenanceLines(related.claim)),
+        ...(alreadyShown ? [] : claimDetails(related.claim)),
         "",
         alreadyShown ? "Claim text shown above." : related.claim.claim
       );
@@ -370,11 +370,14 @@ function renderRecipes(lines: string[], context: AgentContext): void {
 }
 
 function claimLines(claim: ContextClaim, label = ""): string[] {
-  return ["", `### ${claim.id}${label}`, "", `Type: ${claim.type}`, `System: ${claim.system}`, `Status: ${claim.status}`, `Severity: ${claim.severity}`, ...provenanceLines(claim), "", claim.claim];
+  return ["", `### ${claim.id}${label}`, "", ...claimDetails(claim), "", claim.claim];
 }
 
-function provenanceLines(claim: ContextClaim): string[] {
-  return claim.provenance ? formatClaimProvenance(claim.provenance) : [];
+function claimDetails(claim: ContextClaim): string[] {
+  return [
+    `Type: ${claim.type}`, `System: ${claim.system}`, `Status: ${claim.status}`, `Severity: ${claim.severity}`,
+    ...(claim.provenance ? formatClaimProvenance(claim.provenance) : [])
+  ];
 }
 
 function parseBudget(value: string): ContextBudget {

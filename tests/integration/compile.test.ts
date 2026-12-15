@@ -1,9 +1,11 @@
 import { describe, expect, test } from "bun:test";
 import { Database } from "bun:sqlite";
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import { dispatch, runCli } from "../../packages/cli/src/router";
+import { useTemporaryDirectories } from "./temporary_directories";
+
+const makeTempDirectory = useTemporaryDirectories();
 
 const repoRoot = path.resolve(".");
 const mockApp = path.join(repoRoot, "examples/mock-app");
@@ -72,7 +74,7 @@ describe("compile command", () => {
     if (typeof process.getuid !== "function") return;
 
     const cwd = copyFixture(mockApp);
-    const globalHome = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "agent-memory-private-db-")), "home");
+    const globalHome = path.join(makeTempDirectory("agent-memory-private-db-"), "home");
     const configPath = path.join(cwd, "agent-memory.config.yaml");
     const config = fs.readFileSync(configPath, "utf8")
       .replace("version: 1", "version: 2\nmemory_key: private-database\ndatabase_scope: global");
@@ -314,6 +316,32 @@ stages:
     expect(v2.warnings ?? []).not.toContain("SOURCE_FILES_MISSING");
   });
 
+  test.each([
+    ["source_files", " private/demo.js"],
+    ["related_files", "src/auth.js "]
+  ])("rejects ambiguous whitespace in %s before compilation", async (field, reference) => {
+    const cwd = copyFixture(mockApp);
+    fs.appendFileSync(path.join(cwd, "agent-memory.config.yaml"), "\nclaim_sources:\n  allow: []\n  deny: [private/**]\n");
+    const file = path.join(cwd, "docs/agent-memory/claims/auth/student_oauth_uid_is_tenant_scoped.md");
+    fs.writeFileSync(file, fs.readFileSync(file, "utf8").replace(`${field}:`, `${field}:\n  - "${reference}"`));
+    expect((await dispatch(["validate"], { cwd })).stdout).toContain(`claim.${field}.whitespace`);
+    await expect(dispatch(["compile"], { cwd })).rejects.toThrow("Memory validation failed");
+  });
+
+  test("v2 checks the exact normalized file paths it would suggest", async () => {
+    const cwd = copyFixture(mockApp);
+    fs.appendFileSync(path.join(cwd, "agent-memory.config.yaml"), "\nclaim_sources:\n  allow: []\n  deny: [private/**]\n");
+    expect((await dispatch(["compile"], { cwd })).exitCode).toBe(0);
+    const db = new Database(path.join(cwd, ".agent-memory/memory.sqlite"));
+    try {
+      db.run("UPDATE claims SET metadata_json = json_set(metadata_json, '$.related_files[0]', ' private/demo.js') WHERE system = 'auth'");
+    } finally {
+      db.close();
+    }
+    const result = await dispatch(["context", "--task", "student oauth", "--format-version", "2", "--json"], { cwd });
+    expect(JSON.parse(result.stdout).error?.code).toBe("VALIDATION_FAILED");
+  });
+
   test("v2 reads refuse a source symlink retargeted to a path claim_sources denies", async () => {
     const cwd = copyFixture(mockApp);
     const configPath = path.join(cwd, "agent-memory.config.yaml");
@@ -375,38 +403,46 @@ stages:
     // Index and stage paths are allowed to be absent as long as they stay inside the checkout.
     expect(JSON.parse((await dispatch(args, { cwd })).stdout).error).toBeUndefined();
     fs.renameSync(path.join(cwd, "watched"), path.join(cwd, "original-watched"));
-    const outside = fs.mkdtempSync(path.join(os.tmpdir(), "agent-memory-outside-watch-"));
+    const outside = makeTempDirectory("agent-memory-outside-watch-");
     fs.symlinkSync(outside, path.join(cwd, "watched"), "dir");
     expect((await dispatch(["validate"], { cwd })).stdout).toContain(`${field}.outside_repo`);
     expect(JSON.parse((await dispatch(args, { cwd })).stdout).error?.code).toBe("VALIDATION_FAILED");
   });
 
-  test("a retired claim whose file now leaves the repository does not block v2 reads", async () => {
+  test.each([["outside", "deprecated"], ["denied", "rejected"]])("retired claims keep %s paths only in historical metadata for %s claims", async (target, status) => {
     const cwd = copyFixture(mockApp);
+    fs.appendFileSync(path.join(cwd, "agent-memory.config.yaml"), "\nclaim_sources:\n  allow: []\n  deny: [private/**]\n");
     // Remove the independent index watch so only retired claims reference this path.
     const index = path.join(cwd, "docs/agent-memory/indexes/auth.yaml");
     fs.writeFileSync(index, fs.readFileSync(index, "utf8").replace("  - src/tenant.js\n", ""));
     for (const claimFile of ["tenancy/current_tenant_required_for_student_auth.md", "auth/student_oauth_uid_is_tenant_scoped.md"]) {
       const file = path.join(cwd, "docs/agent-memory/claims", claimFile);
-      fs.writeFileSync(file, fs.readFileSync(file, "utf8").replace(/^status: current$/m, "status: deprecated"));
+      fs.writeFileSync(file, fs.readFileSync(file, "utf8").replace(/^status: current$/m, `status: ${status}`));
     }
     const recipe = path.join(cwd, "docs/agent-memory/recipes/auth/modify_student_oauth.yaml");
     fs.writeFileSync(recipe, fs.readFileSync(recipe, "utf8").replace(/^status: current$/m, "status: deprecated"));
     expect((await dispatch(["compile"], { cwd })).exitCode).toBe(0);
 
-    const outside = fs.mkdtempSync(path.join(os.tmpdir(), "agent-memory-outside-"));
-    fs.writeFileSync(path.join(outside, "secret.js"), "secret\n");
+    const destination = target === "outside" ? makeTempDirectory("agent-memory-outside-") : path.join(cwd, "private");
+    fs.mkdirSync(destination, { recursive: true });
+    fs.writeFileSync(path.join(destination, "secret.js"), "secret\n");
     fs.rmSync(path.join(cwd, "src/tenant.js"));
-    fs.symlinkSync(path.join(outside, "secret.js"), path.join(cwd, "src/tenant.js"));
+    fs.symlinkSync(path.join(destination, "secret.js"), path.join(cwd, "src/tenant.js"));
 
     const v2 = JSON.parse((await dispatch(["show", "tenancy.current_tenant.required_for_student_auth", "--format-version", "2", "--json"], { cwd })).stdout);
     expect(v2.error).toBeUndefined();
+    expect(v2.claims[0].metadata.source_files).toEqual(["src/tenant.js"]);
+    expect(v2.claims[0].associations.files).toEqual([]);
+    const query = JSON.parse((await dispatch(["query", "--status", status, "--format-version", "2", "--json"], { cwd })).stdout);
+    expect(query.claims).toHaveLength(2);
+    expect(query.files.map((file: { value: string }) => file.value)).toEqual(["src/auth.js"]);
+    for (const claim of query.claims) expect(claim.associations.relatedFiles).not.toContain("src/tenant.js");
   });
 
   test("v2 reads refuse a source file swapped for a symlink that leaves the repository", async () => {
     const cwd = copyFixture(mockApp);
     expect((await dispatch(["compile"], { cwd })).exitCode).toBe(0);
-    const outside = fs.mkdtempSync(path.join(os.tmpdir(), "agent-memory-outside-"));
+    const outside = makeTempDirectory("agent-memory-outside-");
     fs.writeFileSync(path.join(outside, "secret.js"), "secret\n");
     fs.rmSync(path.join(cwd, "src/tenant.js"));
     fs.symlinkSync(path.join(outside, "secret.js"), path.join(cwd, "src/tenant.js"));
@@ -482,7 +518,7 @@ stages:
 });
 
 function copyFixture(source: string): string {
-  const target = fs.mkdtempSync(path.join(os.tmpdir(), "agent-memory-compile-"));
+  const target = makeTempDirectory("agent-memory-compile-");
   fs.cpSync(source, target, { recursive: true });
   return target;
 }

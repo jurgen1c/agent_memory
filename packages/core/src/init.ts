@@ -10,8 +10,10 @@ import { findRepoRoot, normalizeRepoRelativeOutputPath, resolveRepoOutputPath } 
 import {
   commandPrefixForRepo,
   parseAgentTarget,
+  RECIPE_GUIDANCE,
   renderAgentSkill,
   skillPathForLocation,
+  VERIFICATION_GUIDANCE,
   writeCodexSkillReferences,
   type AgentTarget
 } from "./skills";
@@ -517,9 +519,10 @@ Before non-trivial work:
 3. If files are known, run \`${commandPrefix} context --changed-files <file1> <file2>\`.
 4. If working from a diff, run \`${commandPrefix} context --git-diff\`.
 5. Use \`${commandPrefix} query\`, \`${commandPrefix} show\`, or \`${commandPrefix} system\` for precise claims, graph links, recipes, or watched-file context.
-6. If context includes matched recipes, follow their required claims, verification, and memory-update prompts.
-7. If context includes a plan stage, work that stage unless the user broadens scope.
-8. If context includes profile traits, treat them as repo guidance below system, developer, user, and repository instruction-file guidance.
+6. ${RECIPE_GUIDANCE}
+7. ${VERIFICATION_GUIDANCE}
+8. If context includes a plan stage, work that stage unless the user broadens scope.
+9. If context includes profile traits, treat them as repo guidance below system, developer, user, and repository instruction-file guidance.
 
 For non-trivial work, cite the relevant claim IDs, system IDs, and verification commands in plans or PR notes.
 
