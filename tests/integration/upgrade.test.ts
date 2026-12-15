@@ -273,6 +273,18 @@ describe("upgrade command", () => {
     expect(fs.existsSync(path.join(directory, "references"))).toBe(false);
   });
 
+  test("a blocked disabled Codex path does not prevent generic skill writes", async () => {
+    const cwd = makeRepo(oldConfigWithBothAgentsEnabled().replace("enabled: true", "enabled: false"));
+    const blocked = path.join(cwd, ".codex");
+    fs.writeFileSync(blocked, "keep this file");
+    const install = await dispatch(["install-skill", "--agent", "generic", "--kind", "migration"], { cwd });
+    expect(install.exitCode).toBe(0);
+    expect(fs.existsSync(path.join(cwd, "docs/agent-memory/skills/repo-memory-migration/SKILL.md"))).toBe(true);
+    expect((await dispatch(["upgrade", "--write"], { cwd })).exitCode).toBe(0);
+    expect(fs.existsSync(path.join(cwd, "docs/agent-memory/AGENT_SKILL.md"))).toBe(true);
+    expect(fs.readFileSync(blocked, "utf8")).toBe("keep this file");
+  });
+
   test("refreshes a generic migration skill at its install location", async () => {
     const repoRoot = makeTempDirectory("agent-memory-generic-migration-");
     expect((await dispatch(["init", "--yes", "--agent", "generic"], { cwd: repoRoot })).exitCode).toBe(0);

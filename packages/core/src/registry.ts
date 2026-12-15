@@ -202,7 +202,7 @@ export function resolveGlobalDatabasePathForRead(
   globalHome: string,
   memoryKey: string,
   checkoutFingerprint: string,
-  expected: Pick<UpdateRegistryCheckoutOptions, "repoRoot" | "repositoryIdentity">
+  expected: Pick<UpdateRegistryCheckoutOptions, "repoRoot" | "configPath" | "repositoryIdentity">
 ): string {
   const home = path.resolve(globalHome);
 
@@ -226,6 +226,11 @@ export function resolveGlobalDatabasePathForRead(
   if (memory && memory.repository_identity !== expected.repositoryIdentity) {
     throw new RegistryError(`Repository identity mismatch for ${memoryKey}.`, {
       details: ["Verify this checkout's repository identity and memory key before reading the global cache."]
+    });
+  }
+  if (checkout && path.normalize(checkout.config_path) !== path.resolve(expected.configPath)) {
+    throw new RegistryError(`Registered config path mismatch for ${memoryKey}. Verify the checkout and configuration, then run \`agent-memory compile\` to update the mapping.`, {
+      details: [`Registered ${checkout.config_path}, loaded ${expected.configPath}.`]
     });
   }
   if (!checkout && sqliteArtifactPaths(databasePath).some(pathExistsIncludingSymlink)) {

@@ -95,6 +95,7 @@ export function resolveConfiguredDatabaseLocation(
       globalLocation: {
         databasePath: resolveGlobalDatabasePathForRead(globalHome, memoryKey, checkoutFingerprint, {
           repoRoot: repo.root,
+          configPath: options.loaded.path,
           repositoryIdentity
         }),
         checkoutFingerprint,

@@ -11,9 +11,28 @@ import {
 import { AgentMemoryError } from "./errors";
 import type { RepoInfo } from "./types";
 
+// Match Git's discovery boundary. The helper includes stopAt in its search,
+// whereas Git stops before entering a ceiling directory from below.
+function gitDiscoveryLimit(cwd: string): string | undefined {
+  const ceilings = process.env.GIT_CEILING_DIRECTORIES;
+  if (!ceilings) return undefined;
+  const ancestor = nearestExistingAncestor(cwd);
+  if (!ancestor) return undefined;
+  const start = fs.realpathSync(ancestor);
+  let limit: string | undefined;
+  for (const entry of ceilings.split(path.delimiter)) {
+    if (!path.isAbsolute(entry) || !fs.existsSync(entry)) continue;
+    const ceiling = fs.realpathSync(entry);
+    if (ceiling === start || !isPathInside(ceiling, start)) continue;
+    const child = path.join(ceiling, path.relative(ceiling, start).split(path.sep)[0]);
+    if (!limit || isPathInside(limit, child)) limit = child;
+  }
+  return limit;
+}
+
 export function findRepoRoot(cwd = process.cwd()): RepoInfo {
   const resolvedCwd = path.resolve(cwd);
-  const root = findGitRepositoryRoot(resolvedCwd);
+  const root = findGitRepositoryRoot(resolvedCwd, { stopAt: gitDiscoveryLimit(resolvedCwd) });
 
   if (root !== null) {
     return {

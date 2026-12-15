@@ -75,11 +75,16 @@ export function configuredRepoSkillTargets(repoRoot: string, config: AgentMemory
     try {
       targets.add(canonicalTargetIdentity(resolveRepoOutputPath(repoRoot, skill.path)));
     } catch (error) {
-      // Upgrade reports invalid relative paths separately. Never follow them here.
-      if (!(error instanceof AgentMemoryError)) throw error;
+      // A blocked ancestor leaves only the lexical reservation. Other agents
+      // can still install their own skills without traversing this path.
+      if (!(error instanceof AgentMemoryError) && !isNotDirectoryError(error)) throw error;
     }
   }
   return targets;
+}
+
+function isNotDirectoryError(error: unknown): boolean {
+  return error instanceof Error && "code" in error && error.code === "ENOTDIR";
 }
 
 const BLOCKED_SKILL_TARGETS = ["configured repository skill", "not a regular file", "hard-linked file"] as const;
@@ -99,7 +104,7 @@ export function inspectSkillTarget(absolutePath: string, reserved?: ReadonlySet<
   try {
     stat = fs.lstatSync(absolutePath, { throwIfNoEntry: false });
   } catch (error) {
-    if (!(error instanceof Error && "code" in error && error.code === "ENOTDIR")) throw error;
+    if (!isNotDirectoryError(error)) throw error;
     return { blocked: true, detail: "not a regular file" };
   }
   if (stat && !stat.isFile()) return { blocked: true, detail: "not a regular file" };

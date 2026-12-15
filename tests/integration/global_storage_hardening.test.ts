@@ -158,6 +158,32 @@ describe("global storage clone and move hardening", () => {
     }
   });
 
+  test("reads reject a different registered config path until compilation repairs it", () => {
+    const globalHome = makeTempPath("agent-memory-config-home-");
+    const repoRoot = makeGlobalRepo("agent-memory-config-", "mapping");
+    expect(runCli(repoRoot, globalHome, ["compile"]).status).toBe(0);
+    const registryPath = path.join(globalHome, "registry.json");
+    const registry = JSON.parse(fs.readFileSync(registryPath, "utf8"));
+    const checkouts = registry.memories.mapping.checkouts;
+    const alternate = path.join(repoRoot, "alternate.yaml");
+    checkouts[Object.keys(checkouts)[0]].config_path = alternate;
+    const changed = JSON.stringify(registry);
+    fs.writeFileSync(registryPath, changed);
+    expect(showRegistryMemory("mapping", { globalHome }).checkout_classification).toBe("stale_only");
+    for (const args of [["doctor"], ["query", "oauth"], ["context", "--task", "oauth", "--format-version", "2"]]) {
+      const result = runCli(repoRoot, globalHome, args);
+      expect(result.status).not.toBe(0);
+      const diagnostic = result.stderr + result.stdout;
+      expect(diagnostic).toContain("config path mismatch");
+      expect(diagnostic).toContain("agent-memory compile");
+      expect(fs.readFileSync(registryPath, "utf8")).toBe(changed);
+    }
+    fs.copyFileSync(path.join(repoRoot, "agent-memory.config.yaml"), alternate);
+    expect(runCli(repoRoot, globalHome, ["query", "oauth"]).stderr).toContain("config path mismatch");
+    expect(runCli(repoRoot, globalHome, ["compile"]).status).toBe(0);
+    expect(runCli(repoRoot, globalHome, ["query", "oauth"]).status).toBe(0);
+  });
+
   test.skipIf(typeof process.getuid !== "function")("reads require private SQLite files including sidecars", () => {
     const globalHome = makeTempPath("agent-memory-permissions-home-");
     const repoRoot = makeGlobalRepo("agent-memory-permissions-", "permissions");
