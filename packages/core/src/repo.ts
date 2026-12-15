@@ -52,7 +52,15 @@ export function resolveReferenceTarget(repoRoot: string, reference: ResolvedCont
   while (pending.length) {
     const next = path.resolve(realPath, pending.pop()!);
     if (!isPathInside(realRootPath, next)) throw new AgentMemoryError(`Reference escapes the repository: ${absolutePath}`);
-    if (!fs.lstatSync(next, { throwIfNoEntry: false })?.isSymbolicLink()) {
+    let stat: fs.Stats | undefined;
+    try {
+      stat = fs.lstatSync(next, { throwIfNoEntry: false });
+    } catch (error) {
+      // A directory replaced by a file makes each former descendant missing.
+      // Keep walking so any later .. still goes through containment checks.
+      if (!(error instanceof Error && "code" in error && error.code === "ENOTDIR")) throw error;
+    }
+    if (!stat?.isSymbolicLink()) {
       realPath = next;
       continue;
     }

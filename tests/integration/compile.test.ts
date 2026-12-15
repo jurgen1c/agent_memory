@@ -440,6 +440,21 @@ stages:
     for (const claim of query.claims) expect(claim.associations.relatedFiles).not.toContain("src/tenant.js");
   });
 
+  test("replacing a source directory with a file is recoverable source drift", async () => {
+    const cwd = copyFixture(mockApp);
+    expect((await dispatch(["compile"], { cwd })).exitCode).toBe(0);
+    fs.renameSync(path.join(cwd, "src"), path.join(cwd, "original-src"));
+    fs.writeFileSync(path.join(cwd, "src"), "replacement");
+    const validation = await dispatch(["validate"], { cwd });
+    expect(validation.stdout).toContain("claim.source_files.missing");
+    expect(validation.stdout).not.toContain("outside_repo");
+    const result = await dispatch(["context", "--task", "student oauth", "--format-version", "2", "--json"], { cwd });
+    expect(JSON.parse(result.stdout).warnings).toContain("SOURCE_FILES_MISSING");
+    const compiled = await dispatch(["compile"], { cwd });
+    expect(compiled.exitCode).toBe(0);
+    expect(compiled.stdout).toContain("Referenced source file does not exist: src/auth.js");
+  });
+
   test("dangling source links outside the checkout block validation, compilation and cached reads", async () => {
     const cwd = copyFixture(mockApp);
     expect((await dispatch(["compile"], { cwd })).exitCode).toBe(0);

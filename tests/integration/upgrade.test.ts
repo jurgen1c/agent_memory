@@ -164,6 +164,26 @@ describe("upgrade command", () => {
     expect(fs.existsSync(path.join(directory, "references/reviewing-drafts.md"))).toBe(true);
   });
 
+  test.each(["SKILL.md", "references/system-maps.md"])("migration writes skip a hard link to a disabled repository skill at %s", async name => {
+    const cwd = makeRepo(oldConfig());
+    expect((await dispatch(["install-skill", "--agent", "generic"], { cwd })).exitCode).toBe(0);
+    const original = path.join(cwd, "docs/agent-memory/AGENT_SKILL.md");
+    const content = fs.readFileSync(original, "utf8");
+    const directory = ".codex/skills/repo-memory-migration";
+    const target = `${directory}/${name}`;
+    fs.mkdirSync(path.dirname(path.join(cwd, target)), { recursive: true });
+    if (name !== "SKILL.md") fs.writeFileSync(path.join(cwd, directory, "SKILL.md"), oldMigrationSkill());
+    fs.linkSync(original, path.join(cwd, target));
+    for (const args of [["upgrade"], ["upgrade", "--write"], ["install-skill", "--agent", "codex", "--kind", "migration"]]) {
+      const result = await dispatch([...args, "--force", "--json"], { cwd });
+      const json = JSON.parse(result.stdout);
+      expect(json.actions).toContainEqual(expect.objectContaining({ path: target, status: "skipped", detail: "hard-linked file" }));
+      expect(json.warnings).toContainEqual(expect.stringContaining(target));
+      expect(fs.readFileSync(original, "utf8")).toBe(content);
+      expect(fs.readFileSync(path.join(cwd, target), "utf8")).toBe(content);
+    }
+  });
+
   test.each(["SKILL.md", "references/system-maps.md"])("migration discovery skips a directory at %s", async (name) => {
     const cwd = makeRepo(oldConfig());
     const directory = ".codex/skills/repo-memory-migration";

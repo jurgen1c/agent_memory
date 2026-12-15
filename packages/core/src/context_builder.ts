@@ -170,40 +170,41 @@ export async function buildContext(options: BuildContextOptions): Promise<AgentC
       limit: limits.matched,
       allowFallback: Boolean(options.task || uniqueChangedFiles.length > 0)
     });
-    const initialMatched = ranked.claims;
-    // Baseline claims did not match the task, so they must not pull in recipes as if they had.
+    // Baseline claims cannot select recipes or displace their requirements.
+    const directClaims = ranked.fallback ? [] : ranked.claims;
+    const directIds = directClaims.map(claim => claim.id);
+    const stageIds = planContext?.stage.claimRefs ?? [];
     const recipeMatches = searchRecipeMatches(opened.database, {
       query: options.task,
       changedFiles: uniqueChangedFiles,
-      claimIds: ranked.fallback ? [] : initialMatched.map((claim) => claim.id),
+      claimIds: directIds,
       recipeIds: explicitRecipeIds,
       includeInactive: explicitRecipeIds.length > 0,
       limit: recipeLimit
     });
-    // A claim a matched recipe or the plan stage asks for is part of the task even when
-    // it is also a baseline claim. Only the rest of the baseline is treated as baseline.
-    const requestedIds = new Set([
-      ...recipeMatches.flatMap((match) => match.recipe.requiredClaims),
-      ...(planContext?.stage.claimRefs ?? [])
-    ]);
-    const fallbackIds = new Set(ranked.fallback ? initialMatched.map((claim) => claim.id).filter((id) => !requestedIds.has(id)) : []);
-    // Baseline claims fill only the slots required claims leave free.
-    const withRequired = ranked.fallback
-      ? uniqueClaims([...expandRecipeRequiredClaims(opened.database, [], recipeMatches, limits.matched), ...initialMatched]).slice(0, limits.matched)
-      : expandRecipeRequiredClaims(opened.database, initialMatched, recipeMatches, limits.matched);
-    const matched = expandExplicitClaims(opened.database, withRequired, planContext?.stage.claimRefs ?? []);
-    // Baseline claims are shown, but they did not match the task, so they do not pull in
-    // critical rules, related claims, relevant files or verification steps.
-    const taskClaims = matched.filter((claim) => !fallbackIds.has(claim.id));
-    const criticalRules = criticalRulesForClaims(opened.database, taskClaims).slice(0, limits.matched);
-    const related = relatedClaims(opened.database, taskClaims, depth, includeInferred).slice(0, limits.related);
+    // Use the first pass only to discover related recipes. Stage claims are explicit
+    // and remain eligible even when the matched-claim budget is full.
+    const seedIds = [...new Set([...directIds, ...recipeMatches.flatMap(match => match.recipe.requiredClaims)])].slice(0, limits.matched);
     const matchedRecipes = mergeRecipeMatches(
       opened.database,
       recipeMatches,
-      relatedRecipes(opened.database, taskClaims, uniqueChangedFiles),
+      relatedRecipes(opened.database, new Set([...seedIds, ...stageIds]), uniqueChangedFiles),
       recipeLimit,
       opened.contextDefaults.include_recipe_diagnostics
     );
+    // Related inactive recipes are historical references. Only current additions
+    // and recipes already selected by the first pass contribute requirements.
+    const firstPassRecipes = new Set(recipeMatches.map(match => match.recipe.id));
+    const requiredIds = matchedRecipes
+      .filter(recipe => recipe.status === "current" || firstPassRecipes.has(recipe.id))
+      .flatMap(recipe => recipe.requiredClaims);
+    const withRequired = expandExplicitClaims(opened.database, directClaims, requiredIds, limits.matched);
+    const taskClaims = expandExplicitClaims(opened.database, withRequired, stageIds);
+    const matched = ranked.fallback
+      ? uniqueClaims([...taskClaims, ...ranked.claims]).slice(0, Math.max(limits.matched, taskClaims.length))
+      : taskClaims;
+    const criticalRules = criticalRulesForClaims(opened.database, taskClaims).slice(0, limits.matched);
+    const related = relatedClaims(opened.database, taskClaims, depth, includeInferred).slice(0, limits.related);
     const relatedContext = related.map((item) => item.claim);
     const allClaims = uniqueClaims([...criticalRules, ...matched, ...relatedContext]);
     const taskContextClaims = uniqueClaims([...criticalRules, ...taskClaims, ...relatedContext]);
@@ -277,10 +278,11 @@ function uniqueClaims(claims: ContextClaim[]): ContextClaim[] {
   return Array.from(new Map(claims.map((claim) => [claim.id, claim])).values());
 }
 
-function expandExplicitClaims(database: SqliteDatabase, claims: ContextClaim[], claimIds: string[]): ContextClaim[] {
+function expandExplicitClaims(database: SqliteDatabase, claims: ContextClaim[], claimIds: string[], limit = Infinity): ContextClaim[] {
   const claimsById = new Map(claims.map((claim) => [claim.id, claim]));
 
   for (const claimId of claimIds) {
+    if (claimsById.size >= limit) break;
     if (claimsById.has(claimId)) {
       continue;
     }
@@ -528,11 +530,11 @@ function compareRelations(left: RelationRow, right: RelationRow): number {
   return relationRank(left) - relationRank(right) || right.strength - left.strength;
 }
 
-function relatedRecipes(database: SqliteDatabase, claims: ContextClaim[], changedFiles: string[]): ContextRecipe[] {
+function relatedRecipes(database: SqliteDatabase, claimIds: ReadonlySet<string>, changedFiles: string[]): ContextRecipe[] {
   const recipeIds = new Set<string>();
 
-  for (const claim of claims) {
-    for (const row of database.all<{ recipe_id: string }>("SELECT recipe_id FROM recipe_claims WHERE claim_id = ?", [claim.id])) {
+  for (const claimId of claimIds) {
+    for (const row of database.all<{ recipe_id: string }>("SELECT recipe_id FROM recipe_claims WHERE claim_id = ?", [claimId])) {
       recipeIds.add(row.recipe_id);
     }
   }
@@ -550,26 +552,6 @@ function relatedRecipes(database: SqliteDatabase, claims: ContextClaim[], change
     .map((id) => hydrateRecipe(database, id))
     .filter((recipe): recipe is ContextRecipe => recipe !== null)
     .sort((left, right) => left.id.localeCompare(right.id));
-}
-
-function expandRecipeRequiredClaims(database: SqliteDatabase, claims: ContextClaim[], recipes: RecipeMatch[], limit: number): ContextClaim[] {
-  const claimsById = new Map(claims.map((claim) => [claim.id, claim]));
-
-  for (const match of recipes) {
-    for (const claimId of match.recipe.requiredClaims) {
-      if (claimsById.has(claimId)) {
-        continue;
-      }
-
-      const claim = hydrateClaim(database, claimId);
-
-      if (claim) {
-        claimsById.set(claim.id, claim);
-      }
-    }
-  }
-
-  return Array.from(claimsById.values()).slice(0, limit);
 }
 
 function mergeRecipeMatches(database: SqliteDatabase, matches: RecipeMatch[], related: ContextRecipe[], limit: number, includeDiagnostics: boolean): ContextRecipeMatch[] {

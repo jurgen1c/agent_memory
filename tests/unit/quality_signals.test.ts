@@ -40,6 +40,7 @@ describe("claim quality signals", () => {
   });
 
   test("flags facts backed by a single non-test file", () => {
+    expect(codes(claim({ sourceFiles: ["src\\auth.ts", "tests\\auth.ts"] }))).toContain("SINGLE_SOURCE_FACT");
     expect(codes(claim({ sourceFiles: ["app/models/user.rb", "spec/models/user_spec.rb"] }))).toContain("SINGLE_SOURCE_FACT");
     expect(codes(claim({ sourceFiles: ["src/auth.js", "src/auth.test.js"] }))).toContain("SINGLE_SOURCE_FACT");
     expect(codes(claim({ sourceFiles: ["src/auth.js"], relatedFiles: ["src/tenant.js"] }))).not.toContain("SINGLE_SOURCE_FACT");

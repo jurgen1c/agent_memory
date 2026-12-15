@@ -1,10 +1,11 @@
 import { describe, expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import { dispatch, runCli } from "../../packages/cli/src/router";
+import { useTemporaryDirectories } from "./temporary_directories";
 
+const makeTempDirectory = useTemporaryDirectories();
 const repoRoot = path.resolve(".");
 const mockApp = path.join(repoRoot, "examples/mock-app");
 
@@ -148,6 +149,46 @@ describe("context command", () => {
     // The required claims keep their related claims and files.
     expect(json.relatedClaims.length).toBeGreaterThan(0);
     expect(json.relevantFiles).toEqual(expect.arrayContaining(["src/auth.js"]));
+  });
+
+  test.each(["current", "deprecated"])("accounts for a %s second-pass recipe before filling baseline slots", async status => {
+    const cwd = copyFixture(mockApp);
+    const memory = path.join(cwd, "docs/agent-memory");
+    const authId = "auth.student_oauth.uid_is_tenant_scoped";
+    writeRecipe(cwd, ["tenancy.current_tenant.required_for_student_auth"]);
+    replaceStatus(path.join(memory, "recipes/auth/modify_student_oauth.yaml"), status);
+    const auth = path.join(memory, "claims/auth/student_oauth_uid_is_tenant_scoped.md");
+    fs.writeFileSync(path.join(cwd, "src/identity.js"), "");
+    fs.writeFileSync(auth, fs.readFileSync(auth, "utf8").replace("src/auth.js", "src/identity.js").replace("bun test", "verify-identity"));
+    fs.mkdirSync(path.join(memory, "profiles"), { recursive: true });
+    fs.writeFileSync(path.join(memory, "profiles/auth.yaml"), `id: profile_trait.review.identity
+title: Identity review
+category: risk_lens
+priority: high
+status: current
+applies_when:
+  systems: [auth]
+snippet: Check identity boundaries.
+`);
+    const args = ["context", "--task", "zzqx", "--recipe", "recipe.auth.recipe_limit", "--depth", "0", "--budget", "small", "--json"];
+    for (const crowded of [false, true]) {
+      if (crowded) {
+        for (const name of ["one", "two"]) {
+          const file = path.join(memory, `claims/aaa/${name}.md`);
+          writeFactClaim(file, { id: `aaa.filler.${name}`, title: `Filler ${name}`, claim: `Baseline claim ${name}.` });
+          fs.writeFileSync(file, fs.readFileSync(file, "utf8").replace("severity: normal", "severity: critical"));
+        }
+      }
+      expect((await dispatch(["compile"], { cwd })).exitCode).toBe(0);
+      const json = JSON.parse((await dispatch(args, { cwd })).stdout);
+      expect(json.matchedRecipes.map((recipe: { id: string }) => recipe.id)).toEqual(["recipe.auth.recipe_limit", "recipe.auth.modify_student_oauth"]);
+      const ids = json.matchedClaims.map((claim: { id: string }) => claim.id);
+      expect(ids.length).toBeLessThanOrEqual(3);
+      expect(ids.includes(authId) && !json.baselineClaimIds.includes(authId)).toBe(status === "current");
+      expect(json.verificationSteps.includes("verify-identity")).toBe(status === "current");
+      expect(json.relevantFiles.includes("src/identity.js")).toBe(status === "current");
+      expect(json.profileTraits.length).toBe(status === "current" ? 1 : 0);
+    }
   });
 
   test("keeps the most severe baseline claims when recipe requirements take a slot", async () => {
@@ -622,7 +663,7 @@ ${claim.claim}
 }
 
 function copyFixture(source: string): string {
-  const target = fs.mkdtempSync(path.join(os.tmpdir(), "agent-memory-context-"));
+  const target = makeTempDirectory("agent-memory-context-");
   fs.cpSync(source, target, { recursive: true });
   return target;
 }

@@ -53,7 +53,7 @@ export function claimQualitySignals(claim: MemoryClaim): ClaimQualitySignal[] {
   const words = countWords(claim.claim);
   if (words > CLAIM_WORD_LIMIT) signals.push(signal("CLAIM_TOO_LONG", "claim", `${words} words`));
 
-  const codeSources = claim.sourceFiles.filter((file) => !TEST_PATH.test(file));
+  const codeSources = claim.sourceFiles.filter((file) => !TEST_PATH.test(file.replaceAll("\\", "/")));
   if (claim.type === "fact" && codeSources.length === 1 && claim.relatedFiles.length === 0 && !hasClaimEvidence(claim.raw)) {
     signals.push(signal("SINGLE_SOURCE_FACT", "source_files", codeSources));
   }
