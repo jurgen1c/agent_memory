@@ -9,9 +9,15 @@ import { loadConfig } from "./config";
 import { discoverFiles, pathMatchesPattern, resolveConfiguredPath, toPosix } from "./files";
 import { isFullGitObjectId, repositoryObjectIdLength } from "./git";
 import { parseMarkdownFile, extractMarkdownSection } from "./markdown";
+import { resolveReferenceTarget } from "./repo";
 import type { AgentMemoryConfig } from "./types";
 import { parseYaml } from "./yaml";
 import { CLAIM_TYPES } from "./templates";
+import { claimProvenanceIssues, hasClaimEvidence } from "./claim_provenance";
+
+// Bump when stricter rules invalidate previously compiled canonical content,
+// even if the SQLite schema is unchanged.
+export const VALIDATION_REVISION = "2";
 
 type ValidationSeverity = "error" | "warning";
 
@@ -21,6 +27,55 @@ export interface ValidationIssue {
   message: string;
   path?: string;
   id?: string;
+}
+
+const SOURCE_DRIFT_CODE = /\.(source_files|related_files|watched_files)\.missing$/;
+
+/**
+ * A reference to a repository file that no longer exists, usually because code was
+ * renamed or deleted. Validation still fails so the claim gets fixed, but the memory
+ * itself is structurally sound, so compile and retrieval keep working.
+ */
+export function isSourceDriftIssue(issue: Pick<ValidationIssue, "code">): boolean {
+  return SOURCE_DRIFT_CODE.test(issue.code);
+}
+
+/** Claims with these statuses are retired, so files they reference may be gone. */
+export const RETIRED_CLAIM_STATUSES: readonly string[] = ["deprecated", "rejected"];
+
+export function isRetiredClaimStatus(status: string | undefined): boolean {
+  return status !== undefined && RETIRED_CLAIM_STATUSES.includes(status);
+}
+
+export function isValidLastVerifiedCommit(value: unknown, objectIdLength?: number): boolean {
+  return value === undefined || value === null || (typeof value === "string" && isFullGitObjectId(value.trim(), objectIdLength));
+}
+
+export type RepoReferenceState = "present" | "missing" | "outside_repo";
+
+/**
+ * Checks a repo-relative file reference the way validate does: backslashes count as
+ * separators, and a path that leaves the repository, directly or through a symlink,
+ * is outside_repo even if the target exists.
+ */
+export function checkRepoReference(repoRoot: string, reference: string): RepoReferenceState {
+  try {
+    const resolved = resolveContainedPath(repoRoot, reference.replaceAll("\\", "/"));
+    if (resolved.absolutePath === resolved.existingAncestorPath) return "present";
+    resolveReferenceTarget(repoRoot, resolved);
+    return "missing";
+  } catch {
+    return "outside_repo";
+  }
+}
+
+export type ClaimReferenceState = RepoReferenceState | "policy_denied";
+
+/** Recheck active claim paths against today's filesystem, including ancestors of missing files. */
+export function checkClaimReference(repoRoot: string, reference: string, policy: AgentMemoryConfig["claim_sources"]): ClaimReferenceState {
+  const state = checkRepoReference(repoRoot, reference);
+  if (state === "outside_repo") return state;
+  return evaluateClaimSourcePath(reference, policy, repoRoot).eligible ? state : "policy_denied";
 }
 
 export interface ValidationResult {
@@ -377,20 +432,33 @@ function validateClaimFields(
     addError(issues, "claim.severity", `Invalid severity value: ${claim.severity}`, claim.relativePath, claim.id);
   }
 
-  if (validationConfig.require_source_files && claim.sourceFiles.length === 0) {
-    addError(issues, "claim.source_files.required", "Claim must include at least one source file.", claim.relativePath, claim.id);
+  // Knowledge recorded outside code, such as a business decision, is backed by
+  // evidence references instead of source files and has no code to verify against.
+  const evidenceOnly = claim.sourceFiles.length === 0 && hasClaimEvidence(claim.raw);
+
+  for (const issue of claimProvenanceIssues(claim.raw)) {
+    const field = issue.field.replace(/\[\d+\]$/, "");
+    const message = field === issue.field ? issue.message : `${issue.field}: ${issue.message}`;
+    addError(issues, `claim.${field}.invalid`, message, claim.relativePath, claim.id);
+  }
+
+  if (validationConfig.require_source_files && claim.sourceFiles.length === 0 && !evidenceOnly) {
+    addError(
+      issues,
+      "claim.source_files.required",
+      "Claim must include at least one source file, or evidence entries when it records knowledge that is not in code.",
+      claim.relativePath,
+      claim.id
+    );
   }
 
   if (claim.tags.length === 0) {
     addError(issues, "claim.tags.required", "Claim must include at least one tag.", claim.relativePath, claim.id);
   }
 
-  if (validationConfig.require_verification) {
-    const verification = claim.raw.verification;
-
-    if (!Array.isArray(verification) || !verification.every((item) => typeof item === "string") || verification.length === 0) {
-      addError(issues, "claim.verification.required", "Claim must include at least one verification step.", claim.relativePath, claim.id);
-    }
+  const verification = readOptionalStringArray(claim.raw, "verification", claim.relativePath, issues);
+  if (validationConfig.require_verification && !evidenceOnly && verification.length === 0) {
+    addError(issues, "claim.verification.required", "Claim must include at least one verification step.", claim.relativePath, claim.id);
   }
 
   if (claim.status === "current") {
@@ -417,11 +485,7 @@ function validateClaimFields(
 
   const lastVerifiedCommit = claim.raw.last_verified_commit;
 
-  if (
-    lastVerifiedCommit !== undefined &&
-    lastVerifiedCommit !== null &&
-    (typeof lastVerifiedCommit !== "string" || !isFullGitObjectId(lastVerifiedCommit.trim(), pathContext.objectIdLength))
-  ) {
+  if (!isValidLastVerifiedCommit(lastVerifiedCommit, pathContext.objectIdLength)) {
     addError(
       issues,
       "claim.last_verified_commit.invalid",
@@ -444,8 +508,10 @@ function validateClaimFields(
     );
   }
 
-  validateRepoPathReferences(claim.sourceFiles, "claim.source_files", pathContext, claim.relativePath, claim.id, true, issues);
-  validateRepoPathReferences(claim.relatedFiles, "claim.related_files", pathContext, claim.relativePath, claim.id, true, issues);
+  // A retired claim keeps its file references as history; they may point at removed code.
+  const requireExists = !isRetiredClaimStatus(claim.status);
+  validateRepoPathReferences(claim.sourceFiles, "claim.source_files", pathContext, claim.relativePath, claim.id, requireExists, issues);
+  validateRepoPathReferences(claim.relatedFiles, "claim.related_files", pathContext, claim.relativePath, claim.id, requireExists, issues);
   validateClaimSourcePolicy(claim.sourceFiles, "claim.source_files", claimSourcePolicy, pathContext.repoRoot, claim.relativePath, claim.id, issues);
   validateClaimSourcePolicy(claim.relatedFiles, "claim.related_files", claimSourcePolicy, pathContext.repoRoot, claim.relativePath, claim.id, issues);
 }
@@ -460,6 +526,10 @@ function validateClaimSourcePolicy(
   issues: ValidationIssue[]
 ): void {
   for (const reference of references) {
+    if (reference !== reference.trim()) {
+      addError(issues, `${fieldCode}.whitespace`, `Claim file paths must not have leading or trailing whitespace: ${JSON.stringify(reference)}.`, relativePath, id);
+      continue;
+    }
     const decision = evaluateClaimSourcePath(reference, policy, repoRoot);
 
     if (!decision.eligible) {
@@ -1383,14 +1453,14 @@ function validateRepoPathReferences(
   issues: ValidationIssue[]
 ): void {
   for (const reference of references) {
-    const resolved = resolveRepoReference(pathContext.repoRoot, reference);
+    const state = checkRepoReference(pathContext.repoRoot, reference);
 
-    if (resolved === null) {
+    if (state === "outside_repo") {
       addError(issues, `${fieldCode}.outside_repo`, `Referenced path escapes repository root or cannot be validated safely: ${reference}`, relativePath, id);
       continue;
     }
 
-    if (requireExists && !fs.existsSync(resolved)) {
+    if (requireExists && state === "missing") {
       addError(issues, `${fieldCode}.missing`, `Referenced ${referenceLabel(fieldCode)} does not exist: ${reference}`, relativePath, id);
     }
   }
@@ -1410,13 +1480,4 @@ function referenceLabel(fieldCode: string): string {
   }
 
   return "path";
-}
-
-function resolveRepoReference(repoRoot: string, reference: string): string | null {
-  const normalizedReference = reference.replaceAll("\\", "/");
-  try {
-    return resolveContainedPath(repoRoot, normalizedReference).absolutePath;
-  } catch {
-    return null;
-  }
 }

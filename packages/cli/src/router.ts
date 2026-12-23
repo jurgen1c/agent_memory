@@ -28,6 +28,7 @@ import { runTemplatesCommand } from "./commands/templates";
 import { runUiCommand } from "./commands/ui";
 import { runUpgradeCommand } from "./commands/upgrade";
 import { runValidateCommand } from "./commands/validate";
+import { PLANS_DEPRECATION_NOTICE } from "../../core/src/plans";
 
 export interface CliStreams {
   stdout: Pick<NodeJS.WriteStream, "write">;
@@ -43,6 +44,11 @@ export interface CliResult {
 export interface CliContext {
   cwd?: string;
   env?: NodeJS.ProcessEnv;
+}
+
+/** Deprecation notices go to stderr so JSON on stdout stays parseable. */
+function withDeprecationNotice<T extends CliResult>(result: T, notice: string): T {
+  return { ...result, stderr: result.stderr ? `${notice}\n${result.stderr}` : notice };
 }
 
 export async function runCli(args: string[], streams: CliStreams = process, context: CliContext = {}): Promise<ExitCode> {
@@ -182,7 +188,7 @@ export async function dispatch(args: string[], context: CliContext = {}): Promis
       };
     }
 
-    return runPlansCommand(rest, { cwd: context.cwd });
+    return withDeprecationNotice(await runPlansCommand(rest, { cwd: context.cwd }), PLANS_DEPRECATION_NOTICE);
   }
 
   if (command === "profiles") {
@@ -227,8 +233,11 @@ export async function dispatch(args: string[], context: CliContext = {}): Promis
     }
 
     const versionedArgs = withDefaultFormatVersion(rest, context.cwd);
-    if (usesV2Retrieval(versionedArgs, command)) return runRetrievalV2Command("context", versionedArgs, context.cwd);
-    return runContextCommand(rest, { cwd: context.cwd });
+    const result = usesV2Retrieval(versionedArgs, command)
+      ? await runRetrievalV2Command("context", versionedArgs, context.cwd)
+      : await runContextCommand(rest, { cwd: context.cwd });
+    const usesPlan = rest.some((arg) => arg === "--plan" || arg.startsWith("--plan="));
+    return usesPlan ? withDeprecationNotice(result, PLANS_DEPRECATION_NOTICE) : result;
   }
 
   if (command === "coverage") {

@@ -1,4 +1,5 @@
 import { AgentMemoryError } from "../../../core/src/errors";
+import { formatClaimProvenance, readClaimProvenance } from "../../../core/src/claim_provenance";
 import { showClaim, type HydratedClaim, type ShowResult } from "../../../core/src/retrieval";
 import type { ExitCode } from "../../../core/src/types";
 
@@ -120,6 +121,11 @@ function renderClaim(claim: HydratedClaim): string[] {
     "",
     claim.claim
   ];
+  const provenance = formatClaimProvenance(readClaimProvenance(claim.metadata));
+
+  if (provenance.length > 0) {
+    lines.push("", "## Provenance", "", ...provenance);
+  }
 
   if (claim.files.length > 0) {
     lines.push("", "## Files", "", ...claim.files.map((file) => `- ${file.relation}: ${file.path}`));

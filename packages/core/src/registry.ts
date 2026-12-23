@@ -194,6 +194,53 @@ export function deriveGlobalDatabasePath(
   return path.join(paths.databases, memoryKey, checkoutFingerprint, "memory.sqlite");
 }
 
+/**
+ * Validate a checkout without registering it. An absent cache still gets the usual
+ * compile guidance, but existing SQLite artifacts require a trusted mapping.
+ */
+export function resolveGlobalDatabasePathForRead(
+  globalHome: string,
+  memoryKey: string,
+  checkoutFingerprint: string,
+  expected: Pick<UpdateRegistryCheckoutOptions, "repoRoot" | "configPath" | "repositoryIdentity">
+): string {
+  const home = path.resolve(globalHome);
+
+  if (!pathExistsIncludingSymlink(home)) {
+    return deriveGlobalDatabasePath(home, memoryKey, checkoutFingerprint);
+  }
+
+  assertPrivateGlobalHome(home);
+  const realHome = normalizeCanonicalPath(fs.realpathSync(home));
+  const databasePath = deriveGlobalDatabasePath(realHome, memoryKey, checkoutFingerprint);
+  assertDatabasePathContained(realHome, databasePath);
+  const registry = readRegistryFile(registryPaths(realHome));
+  const memory = Object.hasOwn(registry.memories, memoryKey) ? registry.memories[memoryKey] : undefined;
+  const checkout = memory?.checkouts[checkoutFingerprint];
+
+  if (checkout && path.normalize(checkout.repo_root) !== canonicalRepositoryRoot(expected.repoRoot)) {
+    throw new RegistryError(`Checkout fingerprint collision for ${checkoutFingerprint}.`, {
+      details: ["The fingerprint is already mapped to another repository root. Repair the registry before continuing."]
+    });
+  }
+  if (memory && memory.repository_identity !== expected.repositoryIdentity) {
+    throw new RegistryError(`Repository identity mismatch for ${memoryKey}.`, {
+      details: ["Verify this checkout's repository identity and memory key before reading the global cache."]
+    });
+  }
+  if (checkout && path.normalize(checkout.config_path) !== path.resolve(expected.configPath)) {
+    throw new RegistryError(`Registered config path mismatch for ${memoryKey}. Verify the checkout and configuration, then run \`agent-memory compile\` to update the mapping.`, {
+      details: [`Registered ${checkout.config_path}, loaded ${expected.configPath}.`]
+    });
+  }
+  if (!checkout && sqliteArtifactPaths(databasePath).some(pathExistsIncludingSymlink)) {
+    throw new RegistryError(`Refusing to read orphaned database artifacts at ${databasePath}.`, {
+      details: ["The cache exists without a matching checkout mapping. Run `agent-memory registry doctor` before repairing or rebuilding it."]
+    });
+  }
+  return databasePath;
+}
+
 export function ensureGlobalDatabaseDirectory(
   globalHome: string,
   memoryKey: string,
@@ -217,8 +264,10 @@ export function emptyRegistry(): AgentMemoryRegistry {
 
 export function readRegistry(options: Pick<RegistryWriteOptions, "globalHome"> = {}): AgentMemoryRegistry {
   const globalHome = ensureGlobalHome(options.globalHome ?? resolveGlobalHome());
-  const paths = registryPaths(globalHome);
+  return readRegistryFile(registryPaths(globalHome));
+}
 
+function readRegistryFile(paths: RegistryPaths): AgentMemoryRegistry {
   if (!pathExistsIncludingSymlink(paths.registry)) {
     return emptyRegistry();
   }
@@ -523,8 +572,8 @@ function validateCheckoutRecord(
       `Checkout ${memoryKey}/${fingerprint} has an unexpected database_path.`
     );
   }
-  assertDatabasePathContained(globalHome, checkout.database_path);
-  assertPrivateDatabaseArtifacts(checkout.database_path);
+  assertDatabasePathContained(globalHome, expectedDatabasePath);
+  assertPrivateDatabaseArtifacts(expectedDatabasePath);
 
   const parsedTimestamp = new Date(checkout.last_seen_at);
   if (Number.isNaN(parsedTimestamp.getTime()) || parsedTimestamp.toISOString() !== checkout.last_seen_at) {

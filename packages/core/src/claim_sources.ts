@@ -1,7 +1,7 @@
-import fs from "node:fs";
 import path from "node:path";
+import { resolveContainedPath } from "@jurgen1c/agent-core/repository";
 import { pathMatchesPattern, toPosix } from "./files";
-import { isPathInside } from "./repo";
+import { resolveReferenceTarget } from "./repo";
 import type { ClaimSourcePolicy } from "./types";
 
 export type ClaimSourcePolicyReason = "allowed" | "denied" | "not_allowed";
@@ -100,40 +100,11 @@ export function claimSourcePathCandidates(filePath: string, repoRoot?: string): 
   }
 
   try {
-    const lexicalRepoRoot = path.resolve(repoRoot);
-    const absoluteSourcePath = path.resolve(lexicalRepoRoot, lexicalPath);
-
-    if (!pathIsInsideOrEqual(lexicalRepoRoot, absoluteSourcePath)) {
-      return [lexicalPath];
-    }
-
-    let existingAncestor = absoluteSourcePath;
-
-    while (!fs.existsSync(existingAncestor)) {
-      const parent = path.dirname(existingAncestor);
-
-      if (parent === existingAncestor || !pathIsInsideOrEqual(lexicalRepoRoot, parent)) {
-        return [lexicalPath];
-      }
-
-      existingAncestor = parent;
-    }
-
-    const realRepoRoot = fs.realpathSync(lexicalRepoRoot);
-    const unresolvedSuffix = path.relative(existingAncestor, absoluteSourcePath);
-    const realSourcePath = path.resolve(fs.realpathSync(existingAncestor), unresolvedSuffix);
-
-    if (!pathIsInsideOrEqual(realRepoRoot, realSourcePath)) {
-      return [lexicalPath];
-    }
-
-    const resolvedPath = normalizeClaimSourcePath(path.relative(realRepoRoot, realSourcePath));
+    const reference = resolveContainedPath(repoRoot, lexicalPath);
+    const realPath = resolveReferenceTarget(repoRoot, reference);
+    const resolvedPath = normalizeClaimSourcePath(path.relative(reference.realRootPath, realPath));
     return resolvedPath === lexicalPath ? [lexicalPath] : [lexicalPath, resolvedPath];
   } catch {
     return [lexicalPath];
   }
-}
-
-function pathIsInsideOrEqual(root: string, candidate: string): boolean {
-  return path.resolve(root) === path.resolve(candidate) || isPathInside(root, candidate);
 }

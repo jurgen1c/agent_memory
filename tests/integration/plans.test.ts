@@ -8,6 +8,37 @@ const repoRoot = path.resolve(".");
 const mockApp = path.join(repoRoot, "examples/mock-app");
 
 describe("plans command", () => {
+  test("prints a deprecation notice on stderr and leaves JSON stdout parseable", async () => {
+    const cwd = await compiledMockAppWithPlan();
+
+    const suggested = await dispatch(["plans", "suggest", "--task=change student oauth provider", "--json"], { cwd });
+    expect(suggested.exitCode).toBe(0);
+    expect(suggested.stderr).toContain("Deprecated: plan templates and plan runs will be removed");
+    expect(suggested.stderr).toContain("agent-memory new recipe");
+    expect(JSON.parse(suggested.stdout).matches.length).toBeGreaterThan(0);
+
+    const created = JSON.parse(
+      (await dispatch(["plans", "new", "--template=plan_template.auth.oauth_change", "--task=change oauth", "--json"], { cwd })).stdout
+    );
+    const context = await dispatch(["context", "--plan", created.run.id, "--stage", "inspect", "--format-version", "1", "--json"], { cwd });
+    expect(context.stderr).toContain("Deprecated: plan templates and plan runs");
+    expect(JSON.parse(context.stdout).planStage.id).toBe("inspect");
+
+    const plain = await dispatch(["context", "--task", "student oauth", "--format-version", "1"], { cwd });
+    expect(plain.stderr ?? "").not.toContain("Deprecated");
+
+    let stderr = "";
+    let stdout = "";
+    const exitCode = await runCli(
+      ["plans", "templates", "list", "--json"],
+      { stdout: { write: (chunk: string) => ((stdout += chunk), true) }, stderr: { write: (chunk: string) => ((stderr += chunk), true) } },
+      { cwd }
+    );
+    expect(exitCode).toBe(0);
+    expect(stderr).toContain("Deprecated:");
+    expect(() => JSON.parse(stdout)).not.toThrow();
+  });
+
   test("renders the text workflow and validates malformed command options", async () => {
     const cwd = await compiledMockAppWithPlan();
 

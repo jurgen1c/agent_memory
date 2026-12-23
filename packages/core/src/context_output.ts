@@ -176,6 +176,7 @@ export function packContextOutput(request: ContextOutputRequest, candidates: Con
   let requiredOmitted = false;
   let filesCount = allFiles.length;
   let commandsCount = allCommands.length;
+  let retainedMissingSources = allClaims.reduce((count, claim) => count + Number(claim.cacheFreshness === "source_missing"), 0);
   const hasBaseline = allClaims.some((claim) => claim.reasons.some((reason) => reason.code === "BASELINE_FALLBACK"));
   const refreshState = () => {
     model.completeness = missingIds.size || inactiveIds.size || requiredOmitted ? "incomplete" : "complete";
@@ -185,6 +186,7 @@ export function packContextOutput(request: ContextOutputRequest, candidates: Con
       ...(missingIds.size ? ["REQUIRED_CONTEXT_MISSING"] : []),
       ...(inactiveIds.size ? ["REQUIRED_CONTEXT_INACTIVE"] : []),
       ...(requiredOmitted ? ["REQUIRED_CONTEXT_OMITTED"] : []),
+      ...(retainedMissingSources > 0 ? ["SOURCE_FILES_MISSING"] : []),
       ...(Object.values(model.budget.omitted).some((value) => value > 0) ? ["OUTPUT_TRUNCATED"] : [])
     ];
   };
@@ -233,6 +235,7 @@ export function packContextOutput(request: ContextOutputRequest, candidates: Con
     for (const claim of [...allClaims].reverse()) {
       if (protectedIds.has(claim.id) !== required) continue;
       retained.delete(claim.id);
+      if (claim.cacheFreshness === "source_missing") retainedMissingSources--;
       counter.remove("claims", claim);
       model.budget.omitted.claims++;
       model.budget.omitted.sections += claim.sections.length;

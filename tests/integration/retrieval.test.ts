@@ -20,6 +20,14 @@ describe("retrieval commands", () => {
     const empty = await dispatch(["query", "definitely absent claim"], { cwd });
     expect(empty.stdout).toContain("No matching claims found.");
 
+    // Paths, hyphens, and colons are FTS5 syntax unless quoted.
+    const byPath = await dispatch(["query", "src/auth.js", "--json"], { cwd });
+    expect(byPath.exitCode).toBe(0);
+    expect(JSON.parse(byPath.stdout).matches.map((match: { id: string }) => match.id)).toContain("auth.student_oauth.uid_is_tenant_scoped");
+    for (const text of ["rate-limit", "files:x", "tenant/oauth-identity"]) {
+      expect((await dispatch(["query", text], { cwd })).exitCode).toBe(0);
+    }
+
     const related = await dispatch(["show", "auth.student_oauth.uid_is_tenant_scoped", "--depth", "2"], { cwd });
     expect(related.stdout).toContain("## Related Claims");
     const direct = await dispatch(["show", "auth.student_oauth.uid_is_tenant_scoped", "--depth=0"], { cwd });

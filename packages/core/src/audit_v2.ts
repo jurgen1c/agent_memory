@@ -10,10 +10,10 @@ import { boundedGitDiagnostic, isFullGitObjectId } from "./git";
 import { createGitCommitVerifier, type GitVerificationDiagnostic, type VerificationCheckState } from "./git_verification";
 import { canonicalMemoryFileInventory, configuredPathRelativeToRepo, discoverFiles, resolveConfiguredPath } from "./files";
 import { readMemoryClaim, type MemoryClaim } from "./memory";
-import { claimQualitySignals, type ClaimQualitySignal } from "./quality_signals";
+import { repositoryQualitySignals, type ClaimQualitySignal } from "./quality_signals";
 import { canonicalRepositoryRoot } from "./registry";
 import { openSqliteDatabase } from "./sqlite";
-import { validateRepository } from "./validator";
+import { VALIDATION_REVISION, validateRepository } from "./validator";
 
 export interface AuditClaimHealth {
   id: string;
@@ -99,7 +99,8 @@ export async function auditMemoryV2(options: AuditOptions = {}): Promise<AuditRe
     }
     const verify = createGitCommitVerifier(repoRoot, { gitBinary: options.gitBinary, timeoutMs: options.gitTimeoutMs });
     const checks = new Map<string, GitVerificationDiagnostic>();
-    result.claims = claims.map((claim): AuditClaimHealth => {
+    const qualitySignals = repositoryQualitySignals(claims);
+    result.claims = claims.map((claim, index): AuditClaimHealth => {
       const rawReference = claim.raw.last_verified_commit;
       const reference = typeof rawReference === "string" ? rawReference.trim() : rawReference;
       const missing = reference == null;
@@ -112,7 +113,7 @@ export async function auditMemoryV2(options: AuditOptions = {}): Promise<AuditRe
       }
       return { id: claim.id, path: claim.sourcePath,
         verificationMetadata: missing ? "missing" : valid && check?.code !== "VERIFICATION_METADATA_MALFORMED" ? "present" : "malformed",
-        verificationCheck: check?.state ?? "not_run", diagnostic: check, qualitySignals: claimQualitySignals(claim) };
+        verificationCheck: check?.state ?? "not_run", diagnostic: check, qualitySignals: qualitySignals[index] };
     }).sort((a, b) => a.id.localeCompare(b.id));
     {
       const audit = result.structure.state === "valid" ? auditMemory(options) : {
@@ -162,6 +163,7 @@ export async function auditCacheHealth(loaded: ReturnType<typeof loadConfig>): P
       if (requiredTables.some((name) => !tables.has(name))) return state("unsupported", "Required cache query tables are missing.");
       const metadata = new Map(database.all<{ key: string; value: string }>("SELECT key, value FROM compile_metadata").map((row) => [row.key, row.value]));
       if (metadata.get("schema_version") !== "2") return state("unsupported", "Cache schema version is unsupported.");
+      if (metadata.get("validation_revision") !== VALIDATION_REVISION) return state("stale", "Cache validation rules are outdated or unknown.");
       const hash = (text: string) => crypto.createHash("sha256").update(text).digest("hex");
       const inventory = canonicalMemoryFileInventory(resolveConfiguredPath(loaded.repo.root, loaded.config.memory_root), loaded.config);
       if (metadata.get("repo_root") !== canonicalRepositoryRoot(loaded.repo.root) || metadata.get("canonical_content_hash") !== canonicalContentDigest(loaded) || metadata.get("canonical_files_hash") !== hash(JSON.stringify(inventory)) || metadata.get("config_hash") !== hash(fs.readFileSync(loaded.path, "utf8"))) {

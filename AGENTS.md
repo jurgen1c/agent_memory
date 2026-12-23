@@ -64,3 +64,7 @@ repo and the shell has no Node version selected.
 - `node_modules/`, `dist/`, and `.agent-memory/` are ignored.
 - The mock consuming app lives in `examples/mock-app`.
 - Tests live in `tests/unit`, `tests/integration`, and `examples/mock-app/tests`.
+- Use Bun 1.4.5 or newer. Bun 1.3.0 caches transpiled files over 50 KB, and warm
+  runs of a cached test file fail with `Could not resolve: "node:sqlite"`. Keeping
+  test files under 50 KB also avoids it; share helpers through a non-test module
+  (see `tests/integration/audit_helpers.ts`).

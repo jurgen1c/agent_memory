@@ -28,10 +28,19 @@ use code-point ID order. Reasons describe authored associations and generated
 ranking; they do not verify implementation semantics.
 
 Each selected claim includes canonical repository-relative path, complete section
-excerpts, normalized-body SHA-256, and `cacheFreshness: current`. Sections use a
+excerpts, normalized-body SHA-256, and `cacheFreshness`. It is `current`, or
+`source_missing` when a referenced source or related file no longer exists (the
+claim may be stale; output then also carries the `SOURCE_FILES_MISSING` warning).
+Reads trust the validation done at compile time, which the canonical-content
+fingerprint proves still applies, and do not revalidate memory. They do recheck
+each active claim's referenced files: a file that now resolves outside the
+repository or outside `claim_sources` (for example a retargeted symlink) fails the
+read with `VALIDATION_FAILED`. Deprecated and rejected claims are not checked.
+A claim that records decision provenance (`decided_by`, `decided_on`,
+`revisit_when`, `evidence`) carries it as `provenance`. Sections use a
 CommonMark syntax tree (including setext headings, fenced/indented code and HTML
 blocks), exact LF-normalized text, heading occurrence and body-relative line.
-Query/context omit duplicate full-body/metadata payloads; complete `show` includes
+Query/context omit duplicate full-body/metadata payloads (provenance is kept); complete `show` includes
 both plus every authored association, or returns `BUDGET_TOO_SMALL`. No stored
 verification command or Markdown/YAML content is executed.
 
@@ -59,12 +68,15 @@ tables retain their shape; body/section/token side tables and
 shared integration seam for subsequent audit/adoption cache health, alongside
 existing config/inventory/provenance metadata. It includes config bytes and sorted,
 length-delimited canonical paths/content, never source execution or unrelated repos.
-Retrieval checks schema, selected-checkout provenance, canonical fingerprint, body
-digests and current source eligibility before returning excerpts.
+Compilation records the validation rules used in `compile_metadata.validation_revision`.
+Retrieval checks that revision, schema, selected-checkout provenance, canonical
+fingerprint, body digests and current source eligibility before returning excerpts.
 
 Missing caches require compile. Schema-1/unknown caches return
-`CACHE_SCHEMA_UNSUPPORTED`; changed canonical content/config/checkout returns
-`CACHE_STALE`. Both require recompilation in the selected checkout. No read command
+`CACHE_SCHEMA_UNSUPPORTED`. A missing or mismatched validation revision returns
+`CACHE_STALE` even if the canonical files are unchanged. Changes to canonical
+content, configuration or checkout also return `CACHE_STALE`. Run
+`agent-memory compile` in the selected checkout to rebuild the cache. No read command
 silently recompiles. Global caches retain checkout-specific identities and private
 permissions; another consumer's cache is untouched. For rollback, pin the prior
 package and recompile its disposable selected cache from unchanged canonical files.

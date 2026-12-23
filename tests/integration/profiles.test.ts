@@ -1,9 +1,10 @@
 import { describe, expect, test } from "bun:test";
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import { dispatch, runCli } from "../../packages/cli/src/router";
+import { useTemporaryDirectories } from "./temporary_directories";
 
+const makeTempDirectory = useTemporaryDirectories();
 const repoRoot = path.resolve(".");
 const mockApp = path.join(repoRoot, "examples/mock-app");
 
@@ -161,6 +162,26 @@ describe("profiles command", () => {
     expect(implicitJson.traits.map((match: { trait: { id: string } }) => match.trait.id)).not.toContain("profile_trait.implementer.keep_scope_tight");
   });
 
+  test("baseline systems and claim types do not activate profile traits", async () => {
+    const cwd = copyFixture(mockApp);
+    writeProfile(cwd, "review/tenant.yaml", {
+      id: "profile_trait.review.tenant",
+      title: "Tenant review",
+      category: "output_contract",
+      priority: "high",
+      appliesWhen: "systems: [auth]\n  claim_types: [constraint]",
+      snippet: "Report tenant boundaries."
+    });
+    expect((await dispatch(["compile"], { cwd })).exitCode).toBe(0);
+    const args = ["context", "--task", "zzqx", "--budget", "small", "--format-version", "1", "--json"];
+    const baseline = JSON.parse((await dispatch(args, { cwd })).stdout);
+    expect(baseline.baselineClaimIds).toHaveLength(2);
+    expect(baseline.profileTraits).toEqual([]);
+
+    const required = JSON.parse((await dispatch([...args, "--recipe", "recipe.auth.modify_student_oauth"], { cwd })).stdout);
+    expect(required.profileTraits[0].id).toBe("profile_trait.review.tenant");
+  });
+
   test("context includes selected and dropped profile traits with caps", async () => {
     const cwd = await compiledMockAppWithProfiles((config) =>
       config.replace(
@@ -293,7 +314,7 @@ async function compiledMockAppWithProfiles(updateConfig?: (config: string) => st
 }
 
 function copyFixture(source: string): string {
-  const target = fs.mkdtempSync(path.join(os.tmpdir(), "agent-memory-profiles-"));
+  const target = makeTempDirectory("agent-memory-profiles-");
   fs.cpSync(source, target, { recursive: true });
   return target;
 }

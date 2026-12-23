@@ -357,8 +357,16 @@ title: {{title}}
 claim: >
   {{decision_summary}}
 
+# Files this decision governs. Use [] when the decision is recorded only in evidence.
 source_files:
   - {{source_file}}
+
+decided_by: null # person, role, or team
+decided_on: null # YYYY-MM-DD
+# Where the decision was made: ticket, pr, issue, conversation, document, commit, or incident.
+# Example: - { type: ticket, ref: ABC-123, note: product sign-off }
+evidence: []
+revisit_when: null # condition that should reopen this decision
 
 tags:
   - {{system}}
@@ -512,14 +520,14 @@ export function createClaim(options: NewClaimOptions): NewClaimResult {
     deprecated_behavior: claimText,
     source_file: sourceFile,
     verification_step: verificationStep,
-    why_it_matters: "TODO: Explain why this memory matters.",
+    why_it_matters: "TODO: Explain what a future agent would get wrong without this claim, and why it must stay true.",
     constraint_detail: claimText,
     step_one: "TODO: Add the first step.",
     step_two: "TODO: Add the second step.",
     step_three: "TODO: Add the third step.",
     trigger: "TODO: Describe when this risk applies.",
     mitigation: "TODO: Describe the mitigation.",
-    rationale: "TODO: Explain the rationale.",
+    rationale: "TODO: Explain why this was decided, who decided and when, and link the ticket, PR, or conversation when one exists.",
     alternative: "TODO: List an alternative considered.",
     replacement_claim_id: "TODO_REPLACEMENT_CLAIM_ID",
     deprecation_reason: "TODO: Explain why this behavior was deprecated."

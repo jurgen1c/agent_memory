@@ -4,6 +4,7 @@ import { assertGlobalDatabaseProvenance, missingDatabaseGuidance, resolveConfigu
 import { NotFoundError } from "./errors";
 import { pathMatchesPattern } from "./files";
 import { openSqliteDatabase, type SqliteDatabase } from "./sqlite";
+import { toFtsPrefixQuery } from "./fts_query";
 
 export interface Recipe {
   id: string;
@@ -216,7 +217,7 @@ function applyTextMatches(
   reasons: Map<string, RecipeMatchReason[]>,
   candidateLimit: number
 ): void {
-  const ftsQuery = toFtsQuery(query);
+  const ftsQuery = toFtsPrefixQuery(query, "OR");
 
   if (ftsQuery === '""') {
     return;
@@ -338,18 +339,6 @@ function normalized(value: string): string {
   return value.toLowerCase().replace(/[^a-z0-9_]+/g, " ").trim();
 }
 
-function toFtsQuery(query: string): string {
-  const terms = query
-    .toLowerCase()
-    .match(/[a-z0-9_]+/g)
-    ?.map((term) => `${term.replace(/"/g, "")}*`);
-
-  if (!terms || terms.length === 0) {
-    return '""';
-  }
-
-  return terms.join(" OR ");
-}
 
 function scoreFromRank(rank: number): number {
   if (rank < 0) {

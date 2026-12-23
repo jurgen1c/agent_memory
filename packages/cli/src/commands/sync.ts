@@ -39,7 +39,7 @@ function parseSyncArgs(args: string[]): boolean {
 }
 
 function renderSyncResult(result: SyncResult): string {
-  return [
+  const lines = [
     "Agent Memory synced.",
     "",
     `Database: ${result.compile.databasePath}`,
@@ -47,5 +47,25 @@ function renderSyncResult(result: SyncResult): string {
     `Relations: ${result.compile.counts.explicitRelations + result.compile.counts.inferredRelations}`,
     `Validation: ${result.validation.valid ? "passed" : "failed"}`,
     `Doctor: ${result.doctor.healthy ? "passed" : "warnings"}`
-  ].join("\n");
+  ];
+
+  if (result.compile.warnings.length > 0) {
+    lines.push(
+      "",
+      `Missing referenced files (${result.compile.warnings.length}); update the claims' source_files/related_files or deprecate claims that no longer apply:`,
+      ...result.compile.warnings.map((warning) => `- ${warning}`)
+    );
+  }
+
+  const doctorWarnings = result.doctor.checks.filter((check) => check.status !== "ok");
+
+  if (doctorWarnings.length > 0) {
+    lines.push("", "Doctor warnings:");
+
+    for (const check of doctorWarnings) {
+      lines.push(`- ${check.name}: ${check.message}`, ...(check.remediation ? [`  ${check.remediation}`] : []));
+    }
+  }
+
+  return lines.join("\n");
 }

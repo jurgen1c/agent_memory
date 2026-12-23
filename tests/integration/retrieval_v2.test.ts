@@ -3,7 +3,7 @@ import { Database } from "bun:sqlite";
 import fs from "node:fs";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
-import { compileMemory, queryClaimsV2, buildContextV2, showClaimV2, queryClaims, showClaim, parseClaimSections, claimBodyDigest, type ContextOutputResult } from "../../packages/core/src/index";
+import { auditCacheHealth, compileMemory, doctorMemory, loadConfig, queryClaimsV2, buildContextV2, showClaimV2, queryClaims, showClaim, parseClaimSections, claimBodyDigest, type ContextOutputResult } from "../../packages/core/src/index";
 import { dispatch } from "../../packages/cli/src/router";
 import { productionFixture, claimPath } from "../fixtures/category-retrieval/production";
 import { requiredIds, tasks } from "../fixtures/category-retrieval/corpus";
@@ -191,6 +191,25 @@ describe("production v2 retrieval", () => {
     await compileMemory({ cwd }); expect((await queryClaimsV2({ cwd, query: "retry" })).exitCode).toBe(0);
     const corrupt = database(cwd); corrupt.run("UPDATE claim_bodies SET body = body || 'changed' WHERE claim_id = 'accounts.receipt_retry'"); corrupt.close();
     expect((await showClaimV2({ cwd, id: "accounts.receipt_retry" })).model).toMatchObject({ error: { code: "CACHE_STALE" } });
+  });
+
+  test("unchanged content needs recompilation when the validation revision is missing or mismatched", async () => {
+    const cwd = fixture();
+    const show = () => showClaimV2({ cwd, id: "accounts.receipt_retry" });
+    await compileMemory({ cwd });
+    for (const sql of [
+      "DELETE FROM compile_metadata WHERE key = 'validation_revision'",
+      "UPDATE compile_metadata SET value = 'obsolete' WHERE key = 'validation_revision'"
+    ]) {
+      const db = database(cwd);
+      db.run(sql);
+      db.close();
+      expect((await show()).model).toMatchObject({ error: { code: "CACHE_STALE" } });
+      expect((await doctorMemory({ cwd })).checks).toContainEqual(expect.objectContaining({ name: "validation_revision", status: "warning" }));
+      expect((await auditCacheHealth(loadConfig({ cwd }))).state).toBe("stale");
+      await compileMemory({ cwd });
+      expect(success(await show()).claims[0].cacheFreshness).toBe("current");
+    }
   });
 
   test("snapshot races and atomic rename failures retain a recoverable prior cache", async () => {

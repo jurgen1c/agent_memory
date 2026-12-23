@@ -1,10 +1,11 @@
 import { describe, expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import { dispatch, runCli } from "../../packages/cli/src/router";
+import { useTemporaryDirectories } from "./temporary_directories";
 
+const makeTempDirectory = useTemporaryDirectories();
 const repoRoot = path.resolve(".");
 const mockApp = path.join(repoRoot, "examples/mock-app");
 
@@ -23,8 +24,319 @@ describe("context command", () => {
     expect(result.stdout).toContain("## Matched Recipes");
     expect(result.stdout).toContain("recipe.auth.modify_student_oauth");
     expect(result.stdout).toContain("Matched because:");
+    expect(result.stdout).toContain("Current procedure");
+    expect(result.stdout).toContain("Independently review");
     expect(result.stdout).toContain("## Verification");
     expect(result.stdout).toContain("bun test");
+  });
+
+  test.each(["deprecated", "needs_review"])("labels %s recipes as reference material and keeps their commands out of task verification", async (status) => {
+    const cwd = copyFixture(mockApp);
+    const file = path.join(cwd, "docs/agent-memory/recipes/auth/modify_student_oauth.yaml");
+    replaceStatus(file, status);
+    fs.writeFileSync(file, fs.readFileSync(file, "utf8").replace("bun test", "historical-check"));
+    expect((await dispatch(["compile"], { cwd })).exitCode).toBe(0);
+
+    const args = ["context", "--task", "student oauth", "--format-version", "1"];
+    const result = await dispatch(args, { cwd });
+    expect(result.stdout).toContain(`Modify student OAuth safely (${status})`);
+    expect(result.stdout).toContain("Reference only");
+    expect(result.stdout).toContain("Matched because:");
+    expect(result.stdout).not.toContain("historical-check");
+    expect(result.stdout).not.toContain("Follow these repository procedures");
+    expect(result.stdout).not.toContain("Current procedure");
+    const json = JSON.parse((await dispatch([...args, "--json"], { cwd })).stdout);
+    expect(json.matchedRecipes[0].verification).toEqual(["historical-check"]);
+    expect(json.verificationSteps).not.toContain("historical-check");
+  });
+
+  test("renders recipes before claims and relevant files last", async () => {
+    const cwd = await compiledMockApp();
+    const result = await dispatch(["context", "--task", "fix student oauth in ios webview"], { cwd });
+    const position = (heading: string) => result.stdout.indexOf(heading);
+
+    expect(result.exitCode).toBe(0);
+    expect(position("## Matched Recipes")).toBeGreaterThan(-1);
+    expect(position("## Matched Recipes")).toBeLessThan(position("## Critical Rules and Constraints"));
+    expect(position("## Critical Rules and Constraints")).toBeLessThan(position("## Matched Claims"));
+    expect(position("## Verification")).toBeLessThan(position("## Relevant Files"));
+    expect(result.stdout.trimEnd().split("\n## ").at(-1)?.startsWith("Relevant Files")).toBe(true);
+  });
+
+  test("prints each claim body once when a critical claim also matches", async () => {
+    const cwd = await compiledMockApp();
+    const result = await dispatch(["context", "--task", "fix student oauth in ios webview"], { cwd });
+    const body = "Student auth requests must resolve a tenant before constructing an OAuth identity.";
+
+    expect(result.exitCode).toBe(0);
+    expect(result.stdout.split(body).length - 1).toBe(1);
+    const critical = result.stdout.split("## Critical Rules and Constraints")[1].split("## Matched Claims")[0];
+    expect(critical).toContain("Type: constraint");
+    expect(critical).toContain("System: tenancy");
+    expect(result.stdout).toContain("Shown under Critical Rules and Constraints.");
+  });
+
+  test("tells the agent when no recipe matched a task", async () => {
+    const cwd = copyFixture(mockApp);
+    fs.rmSync(path.join(cwd, "docs/agent-memory/recipes"), { recursive: true });
+    expect((await dispatch(["compile"], { cwd })).exitCode).toBe(0);
+    const result = await dispatch(["context", "--task", "fix student oauth"], { cwd });
+
+    expect(result.exitCode).toBe(0);
+    expect(result.stdout).toContain("No recipe matched this task.");
+    expect(result.stdout).toContain("record it as a recipe before finishing");
+
+    const fileOnly = await dispatch(["context", "--changed-files", "README.md"], { cwd });
+    expect(fileOnly.stdout).not.toContain("No recipe matched this task.");
+  });
+
+  test("labels baseline fallback claims and does not match recipes through them", async () => {
+    const cwd = await compiledMockApp();
+    const result = await dispatch(["context", "--task", "zzqx unrelated topic", "--format-version", "1"], { cwd });
+    const json = JSON.parse((await dispatch(["context", "--task", "zzqx unrelated topic", "--format-version", "1", "--json"], { cwd })).stdout);
+
+    expect(result.exitCode).toBe(0);
+    expect(result.stdout).toContain("No claims matched this task or these files. Showing baseline claims");
+    expect(result.stdout).toContain("No recipe matched this task.");
+    expect(json.baselineFallback).toBe(true);
+    expect(json.matchedClaims.map((claim: { severity: string }) => claim.severity)).toEqual(["critical", "important"]);
+    expect(json.matchedRecipes).toEqual([]);
+    // Baseline claims did not match, so they add no related claims, files or verification.
+    expect(json.relatedClaims).toEqual([]);
+    expect(json.relevantFiles).toEqual([]);
+    expect(json.verificationSteps).toEqual([]);
+    expect(result.stdout).not.toContain("## Verification");
+
+    const matched = JSON.parse((await dispatch(["context", "--task", "student oauth", "--format-version", "1", "--json"], { cwd })).stdout);
+    expect(matched.baselineFallback).toBe(false);
+    expect(matched.matchedRecipes.map((recipe: { id: string }) => recipe.id)).toContain("recipe.auth.modify_student_oauth");
+  });
+
+  test("an unmatched task does not label explicit recipe requirements as baseline", async () => {
+    const cwd = await compiledMockApp();
+    const args = ["context", "--task", "zzqx", "--recipe", "recipe.auth.modify_student_oauth", "--format-version", "1"];
+    const result = await dispatch(args, { cwd });
+    expect(result.stdout).toContain("### auth.student_oauth.uid_is_tenant_scoped");
+    expect(result.stdout).not.toContain("baseline");
+    const json = JSON.parse((await dispatch([...args, "--json"], { cwd })).stdout);
+    expect(json.baselineFallback).toBe(false);
+    expect(json.baselineClaimIds).toEqual([]);
+  });
+
+  test("claims a selected recipe requires are task context, not baseline, and are not crowded out", async () => {
+    const cwd = copyFixture(mockApp);
+    for (const index of [1, 2, 3]) {
+      writeFactClaim(path.join(cwd, `docs/agent-memory/claims/aaa/filler_${index}.md`), {
+        id: `aaa.filler.claim_${index}`,
+        title: `Filler claim ${index}`,
+        claim: `Filler baseline claim number ${index} sorts ahead of the recipe claims.`
+      });
+    }
+    expect((await dispatch(["compile"], { cwd })).exitCode).toBe(0);
+
+    const args = ["context", "--task", "zzqx unrelated topic", "--recipe", "recipe.auth.modify_student_oauth", "--budget", "small", "--format-version", "1"];
+    const json = JSON.parse((await dispatch([...args, "--json"], { cwd })).stdout);
+    const human = (await dispatch(args, { cwd })).stdout;
+    const matchedIds = json.matchedClaims.map((claim: { id: string }) => claim.id);
+
+    expect(json.baselineFallback).toBe(true);
+    expect(matchedIds).toEqual(expect.arrayContaining(["auth.student_oauth.uid_is_tenant_scoped", "tenancy.current_tenant.required_for_student_auth"]));
+    expect(matchedIds).toHaveLength(3);
+    expect(json.baselineClaimIds).toEqual(["aaa.filler.claim_1"]);
+    expect(human).not.toContain("Showing baseline claims");
+    expect(human).toContain("### aaa.filler.claim_1 (baseline)");
+    expect(human).not.toContain("uid_is_tenant_scoped (baseline)");
+    // The required claims keep their related claims and files.
+    expect(json.relatedClaims.length).toBeGreaterThan(0);
+    expect(json.relevantFiles).toEqual(expect.arrayContaining(["src/auth.js"]));
+  });
+
+  test.each(["current", "deprecated"])("accounts for a %s second-pass recipe before filling baseline slots", async status => {
+    const cwd = copyFixture(mockApp);
+    const memory = path.join(cwd, "docs/agent-memory");
+    const authId = "auth.student_oauth.uid_is_tenant_scoped";
+    writeRecipe(cwd, ["tenancy.current_tenant.required_for_student_auth"]);
+    replaceStatus(path.join(memory, "recipes/auth/modify_student_oauth.yaml"), status);
+    const auth = path.join(memory, "claims/auth/student_oauth_uid_is_tenant_scoped.md");
+    fs.writeFileSync(path.join(cwd, "src/identity.js"), "");
+    fs.writeFileSync(auth, fs.readFileSync(auth, "utf8").replace("src/auth.js", "src/identity.js").replace("bun test", "verify-identity"));
+    fs.mkdirSync(path.join(memory, "profiles"), { recursive: true });
+    fs.writeFileSync(path.join(memory, "profiles/auth.yaml"), `id: profile_trait.review.identity
+title: Identity review
+category: risk_lens
+priority: high
+status: current
+applies_when:
+  systems: [auth]
+snippet: Check identity boundaries.
+`);
+    const args = ["context", "--task", "zzqx", "--recipe", "recipe.auth.recipe_limit", "--depth", "0", "--budget", "small", "--json"];
+    for (const crowded of [false, true]) {
+      if (crowded) {
+        for (const name of ["one", "two"]) {
+          const file = path.join(memory, `claims/aaa/${name}.md`);
+          writeFactClaim(file, { id: `aaa.filler.${name}`, title: `Filler ${name}`, claim: `Baseline claim ${name}.` });
+          fs.writeFileSync(file, fs.readFileSync(file, "utf8").replace("severity: normal", "severity: critical"));
+        }
+      }
+      expect((await dispatch(["compile"], { cwd })).exitCode).toBe(0);
+      const json = JSON.parse((await dispatch(args, { cwd })).stdout);
+      expect(json.matchedRecipes.map((recipe: { id: string }) => recipe.id)).toEqual(["recipe.auth.recipe_limit", "recipe.auth.modify_student_oauth"]);
+      const ids = json.matchedClaims.map((claim: { id: string }) => claim.id);
+      expect(ids.length).toBeLessThanOrEqual(3);
+      expect(ids.includes(authId) && !json.baselineClaimIds.includes(authId)).toBe(status === "current");
+      expect(json.verificationSteps.includes("verify-identity")).toBe(status === "current");
+      expect(json.relevantFiles.includes("src/identity.js")).toBe(status === "current");
+      expect(json.profileTraits.length).toBe(status === "current" ? 1 : 0);
+    }
+  });
+
+  test("keeps the most severe baseline claims when recipe requirements take a slot", async () => {
+    const cwd = copyFixture(mockApp);
+    for (const name of ["alpha", "beta", "required"]) {
+      writeFactClaim(path.join(cwd, `docs/agent-memory/claims/aaa/${name}.md`), {
+        id: `aaa.baseline.${name}`, title: `Baseline ${name}`, claim: `Baseline claim for ${name}.`
+      });
+    }
+    writeRecipe(cwd, ["aaa.baseline.required"]);
+    expect((await dispatch(["compile"], { cwd })).exitCode).toBe(0);
+    const args = ["context", "--task", "zzqx", "--recipe", "recipe.auth.recipe_limit", "--budget", "small", "--json"];
+    const json = JSON.parse((await dispatch(args, { cwd })).stdout);
+    expect(json.matchedClaims.map((claim: { id: string }) => claim.id)).toEqual([
+      "aaa.baseline.required", "tenancy.current_tenant.required_for_student_auth", "auth.student_oauth.uid_is_tenant_scoped"
+    ]);
+  });
+
+  test("budgets related claims by unused edges and retains graph verification for baseline matches", async () => {
+    const cwd = copyFixture(mockApp);
+    fs.writeFileSync(path.join(cwd, "src/audit.js"), "");
+    writeClaim(cwd, { id: "auth.audit.log", title: "Audit log", sourceFile: "src/audit.js" });
+    const file = path.join(cwd, "docs/agent-memory/claims/auth/log.md");
+    fs.writeFileSync(file, fs.readFileSync(file, "utf8").replace("bun test", "verify-audit"));
+    fs.appendFileSync(path.join(cwd, "docs/agent-memory/graph/auth-tenancy.yaml"), `
+  - source: auth.student_oauth.uid_is_tenant_scoped
+    target: tenancy.current_tenant.required_for_student_auth
+    relation: same_area
+    strength: 20
+  - source: auth.student_oauth.uid_is_tenant_scoped
+    target: auth.audit.log
+    relation: requires
+    strength: 90
+`);
+    expect((await dispatch(["compile"], { cwd })).exitCode).toBe(0);
+
+    for (const task of [[], ["--task", "zzqx"]]) {
+      const args = ["context", ...task, "--recipe", "recipe.auth.modify_student_oauth", "--budget", "small", "--json"];
+      const json = JSON.parse((await dispatch(args, { cwd })).stdout);
+      expect(json.relatedClaims.map((item: { relation: { strength: number } }) => item.relation.strength)).toEqual([95, 90]);
+      expect(json.relevantFiles).toContain("src/audit.js");
+      expect(json.verificationSteps).toContain("verify-audit");
+      expect(json.baselineClaimIds).toEqual([]);
+    }
+  });
+
+  test("lists each related claim once when several matched claims reach it", async () => {
+    const cwd = copyFixture(mockApp);
+    const claimsDir = path.join(cwd, "docs/agent-memory/claims");
+    writeFactClaim(path.join(claimsDir, "auth/session_cookie_is_tenant_scoped.md"), {
+      id: "auth.session.cookie_is_tenant_scoped",
+      title: "Session cookie is tenant scoped",
+      claim: "Student session cookies carry the tenant so oauth refresh stays inside one tenant."
+    });
+    writeFactClaim(path.join(claimsDir, "ops/audit_log_records_tenant.md"), {
+      id: "ops.audit_log.records_tenant",
+      title: "Audit log records tenant",
+      claim: "Every audit log entry records the tenant that performed the action."
+    });
+    fs.writeFileSync(
+      path.join(cwd, "docs/agent-memory/graph/audit.yaml"),
+      `id: graph.audit
+name: Audit relationships
+
+edges:
+  - source: auth.student_oauth.uid_is_tenant_scoped
+    target: ops.audit_log.records_tenant
+    relation: same_area
+    strength: 60
+  - source: auth.session.cookie_is_tenant_scoped
+    target: ops.audit_log.records_tenant
+    relation: same_area
+    strength: 50
+`
+    );
+    expect((await dispatch(["compile"], { cwd })).exitCode).toBe(0);
+
+    const result = await dispatch(["context", "--task", "student oauth session cookie", "--budget", "full", "--json"], { cwd });
+    const parsed = JSON.parse(result.stdout);
+    const relatedIds: string[] = parsed.relatedClaims.map((related: { claim: { id: string } }) => related.claim.id);
+
+    expect(result.exitCode).toBe(0);
+    expect(parsed.matchedClaims.map((claim: { id: string }) => claim.id)).toEqual(
+      expect.arrayContaining(["auth.student_oauth.uid_is_tenant_scoped", "auth.session.cookie_is_tenant_scoped"])
+    );
+    expect(relatedIds.filter((id) => id === "ops.audit_log.records_tenant")).toHaveLength(1);
+    expect(new Set(relatedIds).size).toBe(relatedIds.length);
+  });
+
+  test("lists a related claim under its strongest relation whichever seed reaches it first", async () => {
+    const cwd = copyFixture(mockApp);
+    const claimsDir = path.join(cwd, "docs/agent-memory/claims");
+    writeFactClaim(path.join(claimsDir, "auth/session_cookie_is_tenant_scoped.md"), {
+      id: "auth.session.cookie_is_tenant_scoped",
+      title: "Session cookie is tenant scoped",
+      claim: "Student session cookies carry the tenant so oauth refresh stays inside one tenant."
+    });
+    writeFactClaim(path.join(claimsDir, "ops/audit_log_records_tenant.md"), {
+      id: "ops.audit_log.records_tenant",
+      title: "Audit log records tenant",
+      claim: "Every audit log entry records the tenant that performed the action."
+    });
+    fs.writeFileSync(
+      path.join(cwd, "docs/agent-memory/graph/audit.yaml"),
+      `id: graph.audit
+name: Audit relationships
+
+edges:
+  - source: auth.student_oauth.uid_is_tenant_scoped
+    target: ops.audit_log.records_tenant
+    relation: same_area
+    strength: 90
+  - source: auth.session.cookie_is_tenant_scoped
+    target: ops.audit_log.records_tenant
+    relation: requires
+    strength: 40
+`
+    );
+    expect((await dispatch(["compile"], { cwd })).exitCode).toBe(0);
+
+    for (const task of ["student oauth session cookie", "session cookie student oauth"]) {
+      const parsed = JSON.parse((await dispatch(["context", "--task", task, "--budget", "full", "--json"], { cwd })).stdout);
+      const audit = parsed.relatedClaims.filter((related: { claim: { id: string } }) => related.claim.id === "ops.audit_log.records_tenant");
+      expect(audit).toHaveLength(1);
+      expect(audit[0].relation.relation).toBe("requires");
+    }
+  });
+
+  test("lists verification steps that differ only by a Run prefix once, recipes first", async () => {
+    const cwd = copyFixture(mockApp);
+    const claimPath = path.join(cwd, "docs/agent-memory/claims/tenancy/current_tenant_required_for_student_auth.md");
+    fs.writeFileSync(claimPath, fs.readFileSync(claimPath, "utf8").replace("verification:\n  - bun test", "verification:\n  - Run bun test."));
+    expect((await dispatch(["compile"], { cwd })).exitCode).toBe(0);
+
+    const result = await dispatch(["context", "--task", "fix student oauth in ios webview", "--json"], { cwd });
+    const parsed = JSON.parse(result.stdout);
+
+    expect(result.exitCode).toBe(0);
+    expect(parsed.verificationSteps).toEqual(["bun test"]);
+  });
+
+  test("preserves distinct quoted arguments and trailing periods in commands", async () => {
+    const cwd = copyFixture(mockApp);
+    const file = path.join(cwd, "docs/agent-memory/recipes/auth/modify_student_oauth.yaml");
+    fs.appendFileSync(file, '  - bun test -t "a  b"\n  - bun test -t "a b"\n  - bun test .\n');
+    expect((await dispatch(["compile"], { cwd })).exitCode).toBe(0);
+    const result = await dispatch(["context", "--task", "student oauth", "--json"], { cwd });
+    expect(JSON.parse(result.stdout).verificationSteps).toEqual(["bun test", 'bun test -t "a  b"', 'bun test -t "a b"', "bun test ."]);
   });
 
   test("handles punctuation in task text without FTS syntax errors", async () => {
@@ -313,8 +625,45 @@ async function compiledMockAppWithConfig(updateConfig: (config: string) => strin
   return cwd;
 }
 
+function writeFactClaim(filePath: string, claim: { id: string; title: string; claim: string }): void {
+  fs.mkdirSync(path.dirname(filePath), { recursive: true });
+  fs.writeFileSync(
+    filePath,
+    `---
+id: ${claim.id}
+type: fact
+system: ${claim.id.split(".")[0]}
+status: current
+confidence: high
+severity: normal
+
+title: ${claim.title}
+
+claim: ${claim.claim}
+
+source_files:
+  - src/tenant.js
+
+tags:
+  - tenancy
+
+verification:
+  - bun test
+
+last_verified_commit: null
+---
+
+# ${claim.title}
+
+## Claim
+
+${claim.claim}
+`
+  );
+}
+
 function copyFixture(source: string): string {
-  const target = fs.mkdtempSync(path.join(os.tmpdir(), "agent-memory-context-"));
+  const target = makeTempDirectory("agent-memory-context-");
   fs.cpSync(source, target, { recursive: true });
   return target;
 }

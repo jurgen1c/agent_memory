@@ -1,6 +1,9 @@
 import { AgentMemoryError } from "../../../core/src/errors";
 import {
   installAgentSkill,
+  IDENTITY_CONFLICT_DETAIL,
+  isBlockedSkillTarget,
+  LEGACY_GENERATED_FILE_DETAIL,
   parseAgentSkillKind,
   parseAgentTarget,
   type AgentSkillKind,
@@ -22,6 +25,7 @@ interface InstallSkillCommandOptions {
   agent?: AgentTarget;
   kind: AgentSkillKind;
   force: boolean;
+  refreshLegacy: boolean;
   installLocation?: string;
   installPath?: string;
   json: boolean;
@@ -41,6 +45,7 @@ export function runInstallSkillCommand(args: string[], context: InstallSkillComm
     agent: options.agent,
     kind: options.kind,
     force: options.force,
+    refreshLegacy: options.refreshLegacy,
     installLocation: options.installLocation,
     installPath: options.installPath
   });
@@ -55,6 +60,7 @@ function parseInstallSkillArgs(args: string[]): InstallSkillCommandOptions {
   const options: InstallSkillCommandOptions = {
     kind: "repo",
     force: false,
+    refreshLegacy: false,
     json: false
   };
 
@@ -63,6 +69,11 @@ function parseInstallSkillArgs(args: string[]): InstallSkillCommandOptions {
 
     if (arg === "--force") {
       options.force = true;
+      continue;
+    }
+
+    if (arg === "--refresh-legacy") {
+      options.refreshLegacy = true;
       continue;
     }
 
@@ -124,12 +135,28 @@ function parseInstallSkillArgs(args: string[]): InstallSkillCommandOptions {
     throw new AgentMemoryError("install-skill accepts either --location or --path, not both.");
   }
 
+  if (options.refreshLegacy && options.force) {
+    throw new AgentMemoryError("install-skill accepts either --refresh-legacy or --force, not both.");
+  }
+
   return options;
 }
 
 function renderInstallSkillResult(result: SkillInstallResult): string {
+  const changed = result.actions.some((action) => action.status !== "skipped");
+  const keptCustom = result.actions.some(
+    (action) => action.status === "skipped" && (action.detail === "custom content requires --force" || action.detail === LEGACY_GENERATED_FILE_DETAIL)
+  );
+  const conflict = result.actions.some(action => action.detail === IDENTITY_CONFLICT_DETAIL || isBlockedSkillTarget(action.detail));
+  const outcome = changed ? "partly installed" : "not updated";
+  let headline = changed ? "Agent Memory skill installed." : "Agent Memory skill already current; nothing changed.";
+  if (conflict) {
+    headline = `Agent Memory skill ${outcome}. Kept conflicting files (see warnings).`;
+  } else if (keptCustom) {
+    headline = `Agent Memory skill ${outcome}; files with local edits or from an older release were kept (see warnings).`;
+  }
   const lines = [
-    "Agent Memory skill installed.",
+    headline,
     "",
     `Repo root: ${result.repo.root}`,
     `Agent: ${result.agent}`,

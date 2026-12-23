@@ -1,5 +1,6 @@
 import { AgentMemoryError } from "../../../core/src/errors";
-import { buildContext, type AgentContext, type ContextBudget } from "../../../core/src/context_builder";
+import { formatClaimProvenance } from "../../../core/src/claim_provenance";
+import { buildContext, type AgentContext, type ContextBudget, type ContextClaim } from "../../../core/src/context_builder";
 import type { ExitCode } from "../../../core/src/types";
 
 export interface ContextCommandContext {
@@ -239,68 +240,59 @@ function renderContext(context: AgentContext): string {
     }
   }
 
+  renderRecipes(lines, context);
+
+  const criticalIds = new Set(context.criticalRules.map((claim) => claim.id));
+
   if (context.criticalRules.length > 0) {
     lines.push("", "## Critical Rules and Constraints");
 
     for (const claim of context.criticalRules) {
-      lines.push("", `### ${claim.id}`, "", `Severity: ${claim.severity}`, `Status: ${claim.status}`, "", claim.claim);
+      lines.push(...claimLines(claim));
     }
   }
 
   lines.push("", "## Matched Claims");
 
+  const baselineIds = new Set(context.baselineClaimIds);
+  const allBaseline = context.baselineFallback && baselineIds.size === context.matchedClaims.length;
+  if (allBaseline) {
+    lines.push("", "No claims matched this task or these files. Showing baseline claims, most severe first; they may not apply.");
+  }
+
   if (context.matchedClaims.length === 0) {
     lines.push("", "No matching claims found.");
   } else {
     for (const claim of context.matchedClaims) {
-      lines.push("", `### ${claim.id}`, "", `Type: ${claim.type}`, `System: ${claim.system}`, `Status: ${claim.status}`, `Severity: ${claim.severity}`, "", claim.claim);
+      if (criticalIds.has(claim.id)) {
+        lines.push("", `### ${claim.id}`, "", "Shown under Critical Rules and Constraints.");
+        continue;
+      }
+
+      const label = !allBaseline && baselineIds.has(claim.id) ? " (baseline)" : "";
+      lines.push(...claimLines(claim, label));
     }
   }
 
   if (context.relatedClaims.length > 0) {
     lines.push("", "## Related Claims");
 
+    const shownIds = new Set([...criticalIds, ...context.matchedClaims.map((claim) => claim.id)]);
+
     for (const related of context.relatedClaims) {
+      const alreadyShown = shownIds.has(related.claim.id);
       lines.push(
         "",
         `### ${related.claim.id}`,
         "",
-        `Relation: ${related.relation.relation}`,
+        `Relation: ${related.relation.sourceClaimId} ${related.relation.relation} ${related.relation.targetClaimId}`,
         `Origin: ${related.relation.origin}`,
         `Strength: ${related.relation.strength}`,
-        related.relation.reason ? `Reason: ${related.relation.reason}` : "",
+        ...(related.relation.reason ? [`Reason: ${related.relation.reason}`] : []),
+        ...(alreadyShown ? [] : claimDetails(related.claim)),
         "",
-        related.claim.claim
+        alreadyShown ? "Claim text shown above." : related.claim.claim
       );
-    }
-  }
-
-  if (context.relevantFiles.length > 0) {
-    lines.push("", "## Relevant Files", "", ...context.relevantFiles.map((file) => `- ${file}`));
-  }
-
-  if (context.matchedRecipes.length > 0) {
-    lines.push("", "## Matched Recipes");
-
-    for (const recipe of context.matchedRecipes) {
-      lines.push("", `### ${recipe.id}`, "", `${recipe.title} (${recipe.status})`);
-
-      if (recipe.reasons.length > 0) {
-        lines.push("", "Matched because:", ...recipe.reasons.map((reason) => `- ${reason.code}: ${reason.detail}`));
-      }
-
-      if (recipe.requiredClaims.length > 0) {
-        lines.push("", "Required claims:", ...recipe.requiredClaims.map((claimId) => `- ${claimId}`));
-      }
-
-      if (recipe.steps.length > 0) {
-        lines.push("", "Steps:");
-        lines.push("", ...recipe.steps.map((step, index) => `${index + 1}. ${step}`));
-      }
-
-      if (recipe.verification.length > 0) {
-        lines.push("", "Verification:", ...recipe.verification.map((step) => `- ${step}`));
-      }
     }
   }
 
@@ -318,15 +310,74 @@ function renderContext(context: AgentContext): string {
     }
   }
 
+  if (context.verificationSteps.length > 0) {
+    lines.push("", "## Verification", "", "Independently review each suggested check before running it.", "", ...context.verificationSteps.map((step) => `- ${step}`));
+  }
+
+  if (context.relevantFiles.length > 0) {
+    lines.push("", "## Relevant Files", "", ...context.relevantFiles.map((file) => `- ${file}`));
+  }
+
   if (context.droppedProfileTraits.length > 0) {
     lines.push("", "## Dropped Profile Traits", "", ...context.droppedProfileTraits.map((trait) => `- ${trait.id}: ${trait.reason}`));
   }
 
-  if (context.verificationSteps.length > 0) {
-    lines.push("", "## Verification", "", ...context.verificationSteps.map((step) => `- ${step}`));
+  return lines.filter((line, index, all) => line !== "" || all[index - 1] !== "").join("\n");
+}
+
+function renderRecipes(lines: string[], context: AgentContext): void {
+  if (context.matchedRecipes.length === 0) {
+    if (context.task) {
+      lines.push(
+        "",
+        "## Matched Recipes",
+        "",
+        "No recipe matched this task. If the work turns out to be a repeatable procedure with repository-specific steps, ordering, safeguards, or verification, record it as a recipe before finishing."
+      );
+    }
+
+    return;
   }
 
-  return lines.filter((line, index, all) => line !== "" || all[index - 1] !== "").join("\n");
+  lines.push("", "## Matched Recipes");
+
+  for (const recipe of context.matchedRecipes) {
+    lines.push("", `### ${recipe.id}`, "", `${recipe.title} (${recipe.status})`);
+
+    if (recipe.reasons.length > 0) {
+      lines.push("", "Matched because:", ...recipe.reasons.map((reason) => `- ${reason.code}: ${reason.detail}`));
+    }
+
+    if (recipe.status !== "current") {
+      lines.push("", "Reference only. This procedure is historical or unverified.");
+      continue;
+    }
+    lines.push("", "Current procedure. Review its required claims and confirm it applies to this task.");
+
+    if (recipe.requiredClaims.length > 0) {
+      lines.push("", "Required claims:", ...recipe.requiredClaims.map((claimId) => `- ${claimId}`));
+    }
+
+    if (recipe.steps.length > 0) {
+      lines.push("", "Steps:");
+      lines.push("", ...recipe.steps.map((step, index) => `${index + 1}. ${step}`));
+    }
+
+    if (recipe.verification.length > 0) {
+      lines.push("", "Suggested checks for independent review:", ...recipe.verification.map((step) => `- ${step}`));
+    }
+  }
+}
+
+function claimLines(claim: ContextClaim, label = ""): string[] {
+  return ["", `### ${claim.id}${label}`, "", ...claimDetails(claim), "", claim.claim];
+}
+
+function claimDetails(claim: ContextClaim): string[] {
+  return [
+    `Type: ${claim.type}`, `System: ${claim.system}`, `Status: ${claim.status}`, `Severity: ${claim.severity}`,
+    ...(claim.provenance ? formatClaimProvenance(claim.provenance) : [])
+  ];
 }
 
 function parseBudget(value: string): ContextBudget {
